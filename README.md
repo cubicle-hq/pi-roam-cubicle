@@ -1,122 +1,76 @@
-# Cubicle
+# Cubicle for Pi Roam
 
-Give your Pi Roam agent a Linux sandbox and try the app it builds right beside your chat.
+Give Pi a Linux VM and try the app it builds right beside the chat. Pick a [Cubicle](https://cubicle.sh) **Box** below the prompt, ask Pi to start a dev server, then open the live site in a new tab alongside the conversation.
 
-![Pi Roam showing a live Next.js app on port 3000 beside the conversation](docs/live-preview.webp)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/live-preview-dark.webp">![Pi Roam chat and the live Cubicle homepage running on port 4322 in the same window](docs/live-preview.webp)</picture>
 
-- **Create a sandbox.** Start a new [Cubicle](https://cubicle.sh) Box or attach an existing one.
-- **Connect with your browser.** Approve access and Pi sets up a dedicated SSH key.
-- **Work on the same files.** Pi, your editor and the terminal share a project folder on the Box.
-- **Test changes as you go.** Open your app in a live pane and use its controls without leaving Pi Roam.
+[Install](#install) · [First preview](#open-your-first-preview) · [Boxes](#work-on-a-box) · [Desktop](#open-a-linux-desktop) · [Proxied secrets](#use-api-keys-without-copying-them-into-the-box) · [Full guide](docs/guide.md)
 
 ## Install
 
-In Pi Roam 1.10.0 or later, open **Settings → Plugins → Add plugin**. Paste this into **Source**, then choose **Look up → Install**.
+Use **Pi Roam 1.11.0 or later** with Git, OpenSSH and `ssh-keygen` on the Pi host. You'll need a Cubicle account to connect.
 
-```text
-https://github.com/cubicle-hq/pi-roam-cubicle
-```
-
-The machine running Pi needs Git. The plugin includes the Cubicle SDK and works without npm. From the command line, run
+**From the terminal**, run this on the Pi host.
 
 ```sh
 pi-roam plugin install https://github.com/cubicle-hq/pi-roam-cubicle
 ```
 
-Already installed from npm or the desktop branch? Keep your existing source and use Pi Roam’s update button.
+**From Pi Roam**, open **Settings → Plugins → Add plugin**. Paste the repository URL, then choose **Look up → Install**.
 
-## Setup
+```text
+https://github.com/cubicle-hq/pi-roam-cubicle
+```
 
-Use managed sign-in or [connect with an API key](#manual-setup).
+**From npm**, use the command below if you prefer the registry release. The desktop, chat location picker and proxied secrets shown here require plugin version 1.1.0 or later.
 
-1. In **Global → Cubicle**, choose **Connect Cubicle**. If you already use manual credentials, disconnect them first.
-2. Open Cubicle, match the code and approve an organization you administer. Pi Roam verifies the SSH gateway, creates a key on this Pi and registers its public key.
-3. In workspace settings, choose **New here → Machines → Cubicle Box**. Create a Box or attach an existing one, then select it as your session’s machine.
+```sh
+pi-roam plugin install npm:@cubicle-hq/pi-roam-cubicle
+```
 
-## Open your first live preview
+Already installed? Use **Update** in Pi Roam to stay on your current source.
 
-Start your app on the Box and bind the server to `0.0.0.0`. Then ask Pi to open the port your app uses.
+## Open your first preview
 
-> Check that my app is running on port 3000 of the Cubicle Box and open the live preview beside this chat.
+1. **Connect once.** Open **Global → Cubicle → Connect Cubicle**. Check that the codes match, select your organization and approve access. Cubicle sets up a dedicated SSH key for this Pi.
+2. **Choose where Pi works.** Click the computer icon below the prompt. Select an existing Box or choose **Create a Cubicle Box…**. The prompt shows which Box is active.
+3. **Try this in a fresh Box.**
 
-You can also choose **Add a view (+) → New… → Cubicle preview**, select the Box, enter the port and click **Make**. Opening a new preview replaces the existing link for that port. If your dev server checks origins, allow the exact preview hostname.
+   > Build a small landing page with a light and dark mode toggle. Serve it on 0.0.0.0:3000 and keep the server running.
 
-Keep the preview link private. Anyone with the link can open your app.
+4. **Open the app.** Click **Add a view (+)** and select port **3000**. If it isn't listed, choose **New… → Cubicle preview**, select the Box and port, then click **Make**.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/ports-dark.webp">![Cubicle preview picker with port 3000 selected on the website-dev Box](docs/ports.webp)</picture>
+
+Try the toggle, then ask Pi to remember your choice across reloads. Refresh the preview to test the change. You can zoom in, type a path and move back and forward between paths you entered.
+
+**Keep preview links private.** Anyone with the link can open the app. [Close the port forward](docs/guide.md#port-forwards) to end existing browser sessions.
 
 ## Work on a Box
 
-Run commands in a remote terminal, edit files and upload assets to the same folder Pi uses. Take a snapshot before a big change, pause a Box when you finish, or set it to pause automatically when idle.
+Pi's coding tools, the file browser and your terminal all use the same remote filesystem. Upload a design to the project folder, ask Pi to implement it, then run the tests yourself in a terminal on that Box.
 
-![Remote project files and terminal in Pi Roam](docs/remote.webp)
+| Create a Box from chat | Manage Boxes in Global → Cubicle |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/box-dark.webp">![Box creation showing the per-minute price, image and auto-pause options](docs/box.webp)</picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/account-dark.webp">![Running and paused Boxes with project names, CPU, memory and default settings](docs/account.webp)</picture> |
+| Use the thread title as the Box name, pick a size and base image, and set an idle timeout. | Check which Boxes are running, start or pause them, and set defaults for the next one. |
 
-## Account and access
+Before a risky upgrade, ask Pi to **take a snapshot**. When you're done, pause the Box to stop compute and keep your files. Auto-pause can do this for you after a period of inactivity.
 
-![Approve an organization and permissions for Pi Roam in Cubicle](docs/auth.webp)
+## Open a Linux desktop
 
-By default Pi Roam can read, change and connect to Boxes. Permanent deletion requires explicit approval. Approvals for the same administrator, application and organization share permissions across installations. Renewing a connection updates those permissions for all of them. Use a dedicated organization for shared Pis. Anyone who can work on a Box has shell access to it.
+Need to test a desktop app? Select a running **Debian Desktop** or **Omarchy** Box as the chat location, then choose **Add a view (+) → Desktop → Connect desktop**.
 
-### Managing access
+Control the desktop through your existing Pi Roam connection. There's no separate VNC login or port to forward. Closing the tab ends the stream and leaves the Box running.
 
-The Pi host needs OpenSSH and `ssh-keygen`. Keep its data directory private. Managed SSH uses only the generated key, bypassing personal SSH configuration and agents. The private key is unencrypted for unattended use and stored under `cubicle/identities` with owner-only permissions (0600).
+## Use API keys without copying them into the Box
 
-- **Check connection** verifies API access, gateway identity and key registration without starting a Box.
-- **Rotate SSH key** registers and verifies a replacement before retiring the old key.
-- **Renew connection** issues a fresh 90-day API token and replaces the SSH key. Renew before the displayed expiry date.
-- **Disconnect** removes this installation’s key and token. If the token has already expired, review the connection in Cubicle for remaining keys. Revoking the shared connection in Cubicle affects all its installations.
+With **proxied secrets**, your app can use a placeholder in place of a real API key. Cubicle adds the credential to matching HTTPS requests according to the rules you set.
 
-The Cubicle deployment supplies the Controller with the environment’s verified gateway public key. Self-hosted operators can set `CB_CONTROLLER_SSH_GATEWAY_PUBLIC_KEY` to the Ed25519 host public key. Managed setup stops if the key is absent or mismatched.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/projects-dark.webp">![Proxied secrets for the pi-website project with separate allowed hosts for OpenAI and Anthropic](docs/projects.webp)</picture>
 
-### Manual setup
+Attach an existing Environment when you create a Box, or open **Proxied secrets** in an existing Box's settings. To create a project from Pi Roam, the Pi owner can enable **Manage keys**, approve access and import selected keys from a local `.env` file.
 
-Choose **Use an API key instead** to connect, or **API key and SSH identity** to edit a manual connection. Enter a Cubicle API key with write scope and a registered SSH identity file, or leave the identity blank to use the Pi host’s SSH defaults. Manual setup trusts the first gateway key it sees. Check the displayed fingerprint with the operator. Manual credentials remain your responsibility when you disconnect.
+Rotate a key once and Cubicle distributes the change to every attached Box. Any process on a Box can use the permitted operations, so limit each key's scope and review the allowed hosts.
 
-![Connected Cubicle account with SSH settings and defaults for new Boxes](docs/account.png)
-
-## Box list
-
-![Create a Box with a base image, size and idle timeout](docs/box.png)
-
-Workspace editors can attach any Box accessible to this account. Global → Cubicle lists only Boxes labeled `pi-roam=true`. Creating a Box sets this label. Attaching by ID or name also sets it and preserves other labels. Existing Boxes are unchanged until you attach them or set the label yourself. Removing the label hides a Box from this list without removing an existing workspace machine.
-
-## Port forwards
-
-![Forward port 3000 from dev-workspace to a protected HTTPS preview in Pi Roam](docs/preview.webp)
-
-1. Start a server in the Box. Bind it to `0.0.0.0` so Cubicle can reach it.
-2. Go to **Global Settings → Agent tools → Port forwards**. Under your Box, select **Forward a port** and enter the port your server listens on.
-3. Select the forward and click **Open**. If your server checks browser origins, add the exact preview hostname to its allowed origins.
-
-Treat the browser link as a credential. Anyone who has it can access the preview. Pi Roam keeps it in memory. Reopening the port after a restart generates a fresh link. Switching a shared forward back to private rotates its token. Close the forward to end existing browser sessions as well.
-
-## Plugin reference
-
-- `cubicle.boxes.account` stores the API token in Pi Secrets and manages SSH key registration and gateway trust.
-- `cubicle.boxes.box` implements `pi.environments.machine`. Coding tools, Files, Terminals, stdio MCP servers and uploads use `pi-env` over SSH.
-- `cubicle__boxes__box__create`, `attach`, `start`, `pause`, `refresh` and `snapshot` manage Boxes. Pi Roam port forwards use Cubicle Previews.
-
-## Development
-
-The default branch is the installable release. For changes, check out [develop](https://github.com/cubicle-hq/pi-roam-cubicle/tree/develop) with `git switch develop`. Use Node.js 26.15.1 and the Pi Roam 1.10.0 release tarballs. That release is unavailable on the public npm registry. Link the directory containing the nine Earendil tarballs before installing dependencies.
-
-```sh
-ln -s "$HOME/pi-roam-release/tarballs" .pi-roam-tarballs
-npm ci
-npm run check
-npm test
-npm run test:page
-```
-
-The integration tests use a local Cubicle API fixture and require no live credentials.
-
-## Releases
-
-On a clean, committed `develop`, run the checks above and fetch the latest branches. Build the release commit locally, then test it in a clean Pi without npm before pushing. The same commit serves the default URL and the original desktop branch.
-
-```sh
-git fetch origin
-release=$(node scripts/release.mjs)
-# After testing the candidate, publish both refs together.
-git push --atomic origin develop "${release}:refs/heads/main" "${release}:refs/heads/desktop"
-```
-
-Tag the tested release commit for versioned screenshots. Run **Stage npm release** on main. The default dry run tests packaging, installation and npm authentication without staging. Uncheck **dry_run** to stage a new npm version. It packs the exact development revision recorded in the release workflow and stages it for npm approval.
+[Configure proxy rules](docs/guide.md#proxied-secrets) · [Review account and workspace access](docs/guide.md#account-and-access) · [Develop the plugin](docs/guide.md#development)

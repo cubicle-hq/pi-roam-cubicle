@@ -2,93 +2,115 @@
  * Uses Cubicle's ember terracotta accent (`#b05930` / oklch 44°) and keeps Pi Roam's
  * typography as fallback since Pi Roam's CSP restricts `font-src` to `'self'`. */
 
-.surface {
+/* Match the Box names in Pi Roam Boxes, including controls rendered in portals. */
+.surface,
+.connectionHeader,
+.secretTip {
+	--cubicle-text-size: 0.875rem;
+	font-family: var(--semantic-font-family-ui);
+	font-size: var(--cubicle-text-size);
+}
+
+:is(.surface, .connectionHeader)
+	:is(button, input, select, textarea, label, small, table, span, p, h2, h3, h4, [data-cubicle-rows] li) {
+	font-size: var(--cubicle-text-size);
+}
+
+.surface,
+.previewIcon,
+.previewPort {
 	--cubicle-accent: light-dark(oklch(0.565 0.13 44), oklch(0.66 0.145 45));
+}
+
+.surface {
+	--cubicle-table-tint: light-dark(
+		color-mix(in oklch, var(--cubicle-accent) 4%, transparent),
+		color-mix(in oklch, var(--cubicle-accent) 7%, transparent)
+	);
+	--cubicle-table-line: color-mix(in oklch, var(--cubicle-accent) 18%, transparent);
 	--cubicle-accent-soft: color-mix(in oklch, var(--cubicle-accent) 12%, transparent);
 	--cubicle-accent-border: color-mix(in oklch, var(--cubicle-accent) 34%, var(--semantic-color-border-primary));
-	--cubicle-danger-soft: color-mix(in oklch, var(--semantic-color-border-negative) 12%, transparent);
-	--cubicle-font-display: "Chakra Petch", var(--semantic-font-family-ui);
+	min-inline-size: 0;
 	--cubicle-font-mono: "IBM Plex Mono", var(--semantic-font-family-code);
 }
 
-.banner {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--semantic-dimension-space-gap-small);
-	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
-	border: 1px solid var(--cubicle-accent-border);
-	border-radius: var(--semantic-dimension-radius-medium);
-	background: linear-gradient(
-		135deg,
-		var(--cubicle-accent-soft),
-		color-mix(in oklch, var(--semantic-color-background-canvas) 96%, var(--cubicle-accent))
-	);
-}
-
-.bannerIdentity {
-	display: flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
-	min-inline-size: 0;
-}
-
-.bannerMark {
+.resources {
 	display: grid;
-	place-items: center;
-	flex: none;
-	inline-size: 2rem;
-	block-size: 2rem;
-	border-radius: var(--semantic-dimension-radius-default);
-	background: var(--semantic-color-background-canvas);
-	border: 1px solid var(--cubicle-accent-border);
-	--provider-mark-size: 1.5rem;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 6px;
+	padding-block: 4px;
 }
-
-.bannerText {
-	display: flex;
-	flex-direction: column;
-	min-inline-size: 0;
-}
-
-.bannerTitle {
-	font-family: var(--cubicle-font-display);
-	font-weight: var(--semantic-font-weight-emphasis);
-	color: var(--semantic-color-text-primary);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.bannerSubtitle {
-	font-size: 0.8125rem;
+.disk,
+.resource,
+.keyValue {
 	color: var(--semantic-color-text-secondary);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
-
-.bannerMeta {
+.resource {
+	display: grid;
+	grid-template-columns: 2.75em minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 10px;
+	line-height: 1.5;
+}
+.resource > :last-child {
+	color: var(--semantic-color-text-primary);
+}
+.squares {
 	display: flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
 	flex-wrap: wrap;
-	justify-content: flex-end;
-}
-
-.labelWithIcon {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-}
-
-.labelIcon {
-	display: inline-flex;
-	align-items: center;
+	gap: 3px;
 	color: var(--cubicle-accent);
-	font-size: 1rem;
 }
-
+:is(.resource, .compactResource):last-child .squares {
+	color: color-mix(in srgb, var(--semantic-color-text-primary) 75%, transparent);
+}
+.squares > span {
+	width: 8px;
+	height: 8px;
+	border-radius: 1.5px;
+	background: currentColor;
+}
+.resource .squares > :nth-child(4n):not(:last-child) {
+	margin-inline-end: 4px;
+}
+.status {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding-inline: 8px;
+	min-height: 22px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 2px;
+	font: 400 var(--cubicle-text-size) / 1.5 var(--semantic-font-family-ui);
+	color: var(--semantic-color-text-primary);
+}
+.status svg {
+	color: var(--semantic-color-text-secondary);
+}
+.status[data-state="running"] svg {
+	color: var(--semantic-color-text-positive);
+}
+.status[data-state="failed"] svg {
+	color: var(--semantic-color-text-negative);
+}
+.status[data-moving="true"] svg,
+.status[data-state="unknown"] svg {
+	color: var(--cubicle-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+	.status[data-moving="true"] rect {
+		animation: chase 1.2s linear infinite;
+	}
+}
+@keyframes chase {
+	0% {
+		opacity: 1;
+	}
+	60%,
+	100% {
+		opacity: 0.15;
+	}
+}
 .select {
 	appearance: none;
 	inline-size: 100%;
@@ -96,7 +118,7 @@
 	padding-block: var(--semantic-dimension-space-control-padding-block-small);
 	padding-inline: var(--semantic-dimension-space-padding-small) 2rem;
 	border: 1px solid var(--semantic-color-border-primary);
-	border-radius: var(--semantic-dimension-radius-default);
+	border-radius: 2px;
 	background-color: var(--semantic-color-background-canvas);
 	background-image:
 		linear-gradient(45deg, transparent 50%, var(--semantic-color-text-secondary) 50%),
@@ -108,7 +130,6 @@
 	background-repeat: no-repeat;
 	color: var(--semantic-color-text-primary);
 	font-family: var(--semantic-font-family-ui);
-	font-size: inherit;
 	cursor: pointer;
 	transition:
 		border-color 120ms ease,
@@ -130,51 +151,24 @@
 	cursor: not-allowed;
 }
 
-.modeBar {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: var(--semantic-dimension-space-gap-x-small);
-	padding: 0.25rem;
-	border: 1px solid var(--semantic-color-border-secondary);
-	border-radius: var(--semantic-dimension-radius-medium);
-	background: var(--semantic-color-background-fill-secondary);
-}
-
-.modeButton {
-	inline-size: 100%;
-	justify-content: center;
-}
-
-.modeButton[data-active="true"] {
-	border-color: var(--cubicle-accent-border);
-	background: var(--cubicle-accent-soft);
-	color: var(--semantic-color-text-primary);
-	font-weight: var(--semantic-font-weight-ui-selected);
-}
-
 .codeRow {
-	display: inline-flex;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-	max-inline-size: 100%;
+	gap: 4px;
+	background: var(--semantic-color-background-fill-secondary);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 2px;
+	padding: 4px 6px 4px 9px;
 }
-
-.codeValue {
-	min-inline-size: 0;
-	white-space: normal;
-	overflow-wrap: anywhere;
-	font-family: var(--cubicle-font-mono);
-	word-break: break-all;
+.codeRow code {
+	font: inherit;
+	line-height: 1.5;
+	white-space: nowrap;
+	overflow-x: auto;
+	user-select: all;
+	color: var(--semantic-color-text-primary);
 }
-
-.boxMeta {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	flex-wrap: wrap;
-	justify-content: flex-end;
-}
-
 .actionsRow {
 	display: flex;
 	flex-wrap: wrap;
@@ -193,24 +187,6 @@
 	min-inline-size: 0;
 }
 
-.dangerCard {
-	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-small);
-	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
-	border: 1px solid var(--semantic-color-border-negative);
-	border-radius: var(--semantic-dimension-radius-medium);
-	background: var(--cubicle-danger-soft);
-}
-
-.dangerHeader {
-	display: flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	color: var(--semantic-color-text-negative);
-	font-weight: var(--semantic-font-weight-emphasis);
-}
-
 .statusNotice {
 	display: inline-flex;
 	align-items: center;
@@ -219,6 +195,8 @@
 }
 
 .previewShell {
+	block-size: 100%;
+	--cubicle-text-size: 0.8125rem;
 	display: flex;
 	flex: 1;
 	flex-direction: column;
@@ -230,33 +208,43 @@
 .previewBar {
 	display: flex;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
-	border-bottom: 1px solid var(--cubicle-accent-border);
-	background: linear-gradient(90deg, var(--cubicle-accent-soft), var(--semantic-color-background-canvas) 35%);
+	gap: 4px;
+	padding: 5px 8px;
+	padding-inline-start: var(--pane-inset, var(--semantic-dimension-space-padding-x-large, 1rem));
+	border-bottom: 1px solid var(--semantic-color-border-secondary);
 	flex: none;
 }
 
 .previewBrand {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-	flex: none;
-	--provider-mark-size: 1.25rem;
+	display: flex;
+	max-inline-size: min(10rem, 42%);
+	min-inline-size: 0;
+	padding-inline-end: 8px;
+	border-inline-end: 1px solid var(--semantic-color-border-secondary);
 }
 
 .previewPathForm {
 	display: flex;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-	flex: 1 1 auto;
+	gap: 8px;
+	flex: 1;
 	min-inline-size: 0;
 }
 
 .previewPathInput {
-	flex: 1 1 auto;
+	flex: 1;
 	min-inline-size: 0;
-	font-family: var(--cubicle-font-mono);
+	border: 0;
+	border-radius: 2px;
+	padding: 4px;
+	color: var(--semantic-color-text-secondary);
+	background: transparent;
+	font: inherit;
+}
+
+.previewPathInput:is(:hover, :focus) {
+	color: var(--semantic-color-text-primary);
+	background: var(--semantic-color-background-fill-ghost-hover);
 }
 
 .previewActions {
@@ -270,9 +258,9 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	inline-size: 2rem;
-	block-size: 2rem;
-	border-radius: var(--semantic-dimension-radius-default);
+	inline-size: 1.75rem;
+	block-size: 1.75rem;
+	border-radius: 2px;
 	color: var(--semantic-color-text-secondary);
 	text-decoration: none;
 }
@@ -282,12 +270,53 @@
 	background: var(--semantic-color-background-fill-ghost-hover);
 }
 
-.previewFrame {
-	display: block;
-	flex: 1;
-	inline-size: 100%;
-	block-size: 100%;
+.previewShare.previewShare {
+	width: 320px;
+	padding: 12px;
+}
+
+.previewZoom.previewZoom {
+	flex-direction: row;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: 3px;
+	border-radius: 3px;
+}
+
+.previewPercent {
+	width: 3.25rem;
+	padding: 4px 0;
+	border: 0;
+	border-radius: 2px;
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	font-size: 0.8125rem;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+
+.previewPercent:hover {
+	background: var(--semantic-color-background-fill-ghost-hover);
+}
+
+.previewViewport {
+	position: relative;
+	flex: 1 1 0;
 	min-block-size: 0;
+	overflow: clip;
+}
+
+/* Give the site the reciprocal viewport so the scaled page fills the pane. */
+.previewFrame {
+	position: absolute;
+	top: 0;
+	left: 0;
+	display: block;
+	max-inline-size: none;
+	max-block-size: none;
+	transform-origin: top left;
 	border: 0;
 	background: #ffffff;
 }
@@ -305,7 +334,7 @@
 	background: var(--cubicle-accent-soft);
 	border: 1px solid var(--cubicle-accent-border);
 	border-radius: var(--semantic-dimension-radius-medium);
-	font: 600 1.5rem / 1.3 var(--cubicle-font-mono);
+	font: 600 var(--cubicle-text-size) / 1.3 var(--cubicle-font-mono);
 	letter-spacing: 0.12em;
 }
 
@@ -331,10 +360,48 @@
 	gap: var(--semantic-dimension-space-gap-small);
 }
 
-.connection {
-	padding: var(--semantic-dimension-space-padding-medium);
-	border: 1px solid var(--semantic-color-border-primary);
-	border-radius: var(--semantic-dimension-radius-medium);
+.controller {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 4px;
+	align-items: center;
+}
+.controller > span {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	text-align: end;
+	padding-block: 6px;
+}
+
+/* Only the Roam header hosting the Cubicle account controls can wrap. */
+[data-things-head]:has(> .connectionHeader) {
+	container-type: inline-size;
+	flex-wrap: wrap;
+	align-items: center;
+}
+.connectionHeader {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+@container (max-width: 35rem) {
+	[data-things-head] > .connectionHeader {
+		flex-basis: 100%;
+	}
+}
+
+.connectionActions {
+	display: flex;
+	margin-inline-start: auto;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 4px;
+	flex-wrap: wrap;
+}
+.connectionActions button {
+	padding-inline: 5px;
 }
 
 .sectionHeader {
@@ -345,35 +412,533 @@
 	gap: var(--semantic-dimension-space-gap-small);
 }
 
-.settingsGroup,
 .settingsSection {
-	border-block-end: 1px solid var(--semantic-color-border-primary);
+	margin-block-start: 0.5rem;
+	padding-block-start: calc(var(--semantic-dimension-space-padding-medium) + 0.5rem);
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
 }
 
-.settingsSection {
-	padding-block-end: var(--semantic-dimension-space-padding-medium);
+.settingsTable th:has(label) {
+	vertical-align: top;
+	line-height: 2.25rem;
+}
+.settingsTable .resources {
+	padding-block: 8px 0;
+}
+.settingsTable .select {
+	box-sizing: border-box;
+	min-inline-size: 0;
 }
 
-.disclosure + .disclosure {
-	border-block-start: 1px solid var(--semantic-color-border-primary);
+.policy {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-small);
+	overflow-wrap: anywhere;
 }
 
-.disclosure > summary {
-	cursor: pointer;
-	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small);
-	font-weight: var(--semantic-font-weight-emphasis);
+.project {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+}
+.project + .project {
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+	margin-block-start: 8px;
+	padding-block-start: 16px;
+}
+.projectName {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	gap: 4px;
 }
 
-.disclosure > summary::marker {
+.projectHint,
+.keys tbody th span,
+.keys code,
+.fingerprint code,
+.policy code {
+	color: var(--semantic-color-text-secondary);
+}
+.surface [data-cubicle-rows],
+.keys,
+.boxTable,
+.settingsTable {
+	box-sizing: border-box;
+	background-color: var(--cubicle-table-tint);
+	border: 1px solid var(--cubicle-table-line);
+	border-radius: 2px;
+}
+.keys,
+.boxTable,
+.settingsTable {
+	font: 400 var(--cubicle-text-size) / 1.5 var(--semantic-font-family-ui);
+	color: var(--semantic-color-text-primary);
+	border-collapse: separate;
+	border-spacing: 0;
+	inline-size: 100%;
+	table-layout: fixed;
+	text-align: start;
+}
+:is(.keys, .boxTable, .settingsTable) :is(th, td) {
+	font: inherit;
+	text-align: start;
+	padding: 8px;
+	overflow-wrap: anywhere;
+}
+:is(.keys, .boxTable) thead th,
+.settingsTable th {
+	color: var(--semantic-color-text-secondary);
+}
+.settingsTable label,
+.settingsTable select,
+.policy code,
+.keys code,
+.fingerprint code {
+	font: inherit;
+}
+.keys thead,
+.boxTable thead {
+	background-color: var(--cubicle-table-tint);
+}
+:is(.keys, .boxTable, .settingsTable) tr:not(:last-child) > *,
+:is(.keys, .boxTable) thead th,
+.surface [data-cubicle-rows] > li:not(:last-child) {
+	border-block-end: 1px solid var(--cubicle-table-line);
+}
+.keys thead th:last-child {
+	width: 40%;
+	text-align: end;
+}
+.keys tbody th span {
+	display: block;
+	text-wrap: pretty;
+	line-height: 1.5;
+}
+.keyActions {
+	display: flex;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+}
+.keyActions button {
+	padding-inline: 5px;
+}
+.secretAccess {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--semantic-color-text-secondary);
+}
+.secretTip {
+	max-inline-size: min(18rem, 85vw);
+	white-space: normal;
+}
+fieldset.policy {
+	min-inline-size: 0;
+	margin: 0;
+	border: 0;
+	padding: 0;
+}
+fieldset.policy + fieldset.policy {
+	border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+	padding-top: 12px;
+}
+fieldset.policy label[for],
+fieldset.policy label:has(select) {
+	display: grid;
+	gap: 4px;
+}
+
+.projectHeader,
+.settingsSection h3 {
+	overflow-wrap: anywhere;
+	color: var(--semantic-color-text-secondary);
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	font: 500 var(--cubicle-text-size) / 1.5 var(--semantic-font-family-ui);
+	margin: 0;
+}
+.projectHeader svg,
+.settingsSection h3 svg {
+	flex: none;
+	width: 16px;
+	height: 16px;
+}
+.settingsSection button:not([data-icon-button], [role="switch"]) {
+	align-self: flex-start;
+	justify-self: start;
+	inline-size: fit-content;
+	max-inline-size: 100%;
+}
+.surface .boxTable :is(th, td, span) {
+	font-weight: 400;
+}
+.boxTableScroll {
+	overflow-x: auto;
+	min-inline-size: 0;
+}
+.boxTable {
+	min-inline-size: 18rem;
+}
+.boxTable[data-actions] {
+	min-inline-size: 22.5rem;
+}
+.boxTable thead th {
+	white-space: nowrap;
+	box-sizing: border-box;
+}
+.boxTable .sizeColumn {
+	width: 6rem;
+}
+.boxTable .statusColumn {
+	width: 6.75rem;
+}
+.boxTable[data-actions] :is(th, td):last-child {
+	text-align: end;
+	width: 4.5rem;
+}
+.boxProject {
+	display: flex;
+	gap: 4px;
+	align-items: center;
+	color: var(--semantic-color-text-secondary);
+}
+.boxProject svg {
+	flex: none;
+	width: 14px;
+	height: 14px;
+}
+.boxProject > span {
+	text-wrap: balance;
+	overflow-wrap: anywhere;
+}
+.boxTable .status {
+	gap: 4px;
+	white-space: nowrap;
+	max-inline-size: 100%;
+	box-sizing: border-box;
+	text-align: start;
+	padding-inline: 5px;
+}
+.boxTable .status > span {
+	font-size: 0.75rem;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.boxTable .status svg {
+	inline-size: 12px;
+	block-size: 12px;
+	flex: none;
+}
+.settingsSection:has(.boxTable) {
+	container-type: inline-size;
+}
+@container (max-width: 29rem) {
+	.boxTable :is(th, td) {
+		padding-inline: 4px;
+	}
+	.boxTable .sizeColumn {
+		width: 5.5rem;
+	}
+	.boxTable .statusColumn {
+		width: 6rem;
+	}
+	.boxTable[data-actions] thead th:last-child {
+		width: 3.75rem;
+	}
+	.boxTable .boxProject svg {
+		display: none;
+	}
+}
+.compactSize {
+	display: grid;
+	grid-template-columns: max-content max-content;
+	column-gap: 5px;
+	align-items: center;
+}
+.compactResource {
+	grid-column: 1 / -1;
+	display: grid;
+	grid-template-columns: subgrid;
+	align-items: center;
+	white-space: nowrap;
+	color: var(--semantic-color-text-secondary);
+	line-height: 1.25;
+}
+.boxTable .compactResource > span {
+	font-size: 0.6875rem;
+}
+.compactResource .squares {
+	display: grid;
+	grid-auto-flow: column;
+	justify-self: start;
+	grid-template-rows: repeat(2, 3px);
+	gap: 1px;
+}
+.compactResource .squares:has(> :nth-child(17)) {
+	grid-template-rows: repeat(4, 2px);
+}
+.compactResource .squares > span {
+	width: auto;
+	height: 100%;
+	aspect-ratio: 1;
+	border-radius: 0.5px;
+}
+.settingsTable th {
+	width: 28%;
+}
+.fingerprint {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 4px;
+}
+.fingerprint code {
+	white-space: normal;
+	text-wrap: balance;
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+
+.environmentActions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 16px;
+}
+.makeHint {
+	margin-block-start: 4px;
+	color: var(--semantic-color-text-secondary);
+}
+[data-cubicle-box-make] {
+	container-type: inline-size;
+}
+[data-cubicle-box-make] .settingsTable input {
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: 2.25rem;
+}
+@container (max-width: 25rem) {
+	[data-cubicle-box-make] .settingsTable :is(th, td) {
+		display: block;
+		width: auto;
+	}
+	[data-cubicle-box-make] .settingsTable tr > th {
+		border: 0;
+		padding-block-end: 0;
+		line-height: 1.5;
+	}
+}
+:is(.environmentActions, [data-cubicle-box-make], .settingsSection) .linkAction {
+	color: var(--semantic-color-text-link);
+	padding-inline: 0;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.sshHint {
+	color: var(--semantic-color-text-secondary);
+	line-height: 1.5;
+}
+
+.surface.boxDialog {
+	inline-size: min(32rem, 100%);
+	color: var(--semantic-color-text-secondary);
+}
+.boxDialog .boxDialogTitle,
+.dashboardLink {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.boxDialog .boxDialogTitle {
+	color: var(--semantic-color-text-secondary);
+	font: 500 var(--cubicle-text-size) / 1.5 var(--semantic-font-family-ui);
+	overflow-wrap: anywhere;
+}
+.boxDialogTitle svg,
+.dashboardLink svg {
+	flex: none;
+	width: 16px;
+	height: 16px;
+}
+.boxDialog :is(.settingsTable, .status, input) {
+	color: var(--semantic-color-text-secondary);
+	font-weight: 400;
+}
+.boxDialog .compactResource > span {
+	font-size: 0.75rem;
+}
+.renameNote {
+	margin-block-start: 5px;
+}
+.boxDialog .boxDialogActions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding-block-start: 16px;
+}
+.dashboardLink {
+	margin-inline-end: auto;
+	color: var(--semantic-color-text-link);
+	text-underline-offset: 3px;
+	white-space: nowrap;
+}
+
+.surface.createDialog {
+	inline-size: min(36rem, 100%);
+}
+.createDialog .createTitle {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	--provider-mark-size: 1.5rem;
+}
+[data-cubicle-box-make] .settingsTable {
+	background: transparent;
+	border: 0;
+	--cubicle-table-line: var(--semantic-color-border-secondary);
+}
+[data-cubicle-box-make] .settingsTable th {
+	padding-inline-start: 0;
+}
+[data-cubicle-box-make] .settingsTable td {
+	padding-inline-end: 0;
+}
+.createDialog .createActions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	padding-block-start: 16px;
+}
+
+.previewTab {
+	min-inline-size: 0;
+	order: -1;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+[role="tab"]:has(> .previewTab[data-browser-title]) > [data-pane-title] {
+	display: none;
+}
+
+.previewPort svg {
+	inline-size: 0.875rem;
+	block-size: 0.875rem;
+	color: var(--cubicle-accent);
+}
+
+.previewPort {
+	flex: none;
+	font-variant-numeric: tabular-nums;
+}
+
+.previewPageTitle {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.previewLauncher {
+	padding: var(--pane-inset, 1rem);
+	display: grid;
+	align-content: start;
+	gap: 12px;
+	overflow: auto;
+}
+.previewSubmit {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
 	color: var(--semantic-color-text-secondary);
 }
 
-.disclosure[open] {
-	padding-block-end: var(--semantic-dimension-space-padding-medium);
+.portPicker {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+}
+.portPicker > :not(button) {
+	min-inline-size: 0;
+	flex: 1;
+}
+.portHint {
+	color: var(--semantic-color-text-secondary);
 }
 
-.defaultsGrid {
+.previewIcon {
+	display: inline-flex;
+	color: var(--cubicle-accent);
+}
+
+.menuPort {
+	font-variant-numeric: tabular-nums;
+}
+
+[data-coding-add-thing] > span:has(> .previewIcon) + span:has(+ .menuPort) {
+	display: none;
+}
+
+.desktopActions {
+	margin-inline-start: auto;
+	display: flex;
+	gap: 4px;
+	align-items: center;
+}
+.desktopNotice {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	align-items: center;
+	text-align: center;
+	padding: 24px;
+	max-inline-size: 26rem;
+	margin: auto;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.desktopDisplay {
+	min-block-size: 0;
+	min-inline-size: 0;
+	overflow: hidden;
+	background: #111;
+}
+.desktopDisplay[data-live="true"] {
+	flex: 1;
+}
+.desktopDisplay[data-live="false"] {
+	block-size: 0;
+}
+
+[data-cubicle-project-settings] {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-	gap: var(--semantic-dimension-space-gap-medium);
+	gap: var(--semantic-dimension-space-gap-small);
+}
+[data-cubicle-project-settings] input {
+	box-sizing: border-box;
+	inline-size: min(18rem, 100%);
+	font-family: var(--cubicle-font-mono);
+}
+
+.serviceLogs {
+	max-block-size: 24rem;
+	overflow: auto;
+	font-family: var(--cubicle-font-mono);
+	white-space: pre-wrap;
+}
+
+.hostList {
+	margin: 0;
+	padding-inline-start: 1.25rem;
+	columns: 14rem;
+	font-family: var(--cubicle-font-mono);
 }

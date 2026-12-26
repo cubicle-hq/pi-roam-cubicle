@@ -1,5 +1,8 @@
 name: Stage npm release
 on:
+  push:
+    branches: [main]
+    paths: [.github/release-version]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -9,12 +12,14 @@ on:
         required: true
 permissions:
   contents: read
-  id-token: write
 concurrency: npm-release
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
     environment: npm
     timeout-minutes: 10
     steps:
@@ -25,6 +30,18 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
+      - name: Check the installable version against the pinned source
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          for file in .github/release-version plugin.json; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" \
+              -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/${file##*/}"
+          done
+          test "$version" = "$(cat "$RUNNER_TEMP/release-version")"
+          test "$version" = "$(jq -r .version "$RUNNER_TEMP/plugin.json")"
       - name: Pack and test the same archive Pi Roam installs
         run: |
           npm run pack:release
@@ -48,5 +65,27 @@ jobs:
           fi
           echo "npm accepted the GitHub Actions identity for staging."
       - name: Stage for maintainer approval
-        if: github.event.inputs.dry_run == 'false'
+        if: github.event_name == 'push' || github.event.inputs.dry_run == 'false'
         run: npm stage publish ./cubicle-hq-pi-roam-cubicle-*.tgz --access public
+
+  github-release:
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Release the installable commit and fast-forward desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat .github/release-version)
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v heading="[$version]" '/^## / { show = ($2 == heading); next } show' CHANGELOG.md > "$notes"
+          test -s "$notes"
+          echo "![Cubicle in Pi Roam](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/v$version/docs/live-preview.webp)" >> "$notes"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Cubicle for Pi Roam $version" --notes-file "$notes"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/desktop" -f sha="$GITHUB_SHA" -F force=false

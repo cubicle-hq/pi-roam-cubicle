@@ -19,6 +19,8 @@ export function connectToBox(
 	const { revision: _revision, ...address } = target;
 	const options: SshConnectOptions = {
 		...address,
+		// Load Cubicle’s login profile for noninteractive tools and child processes too.
+		loginShell: true,
 		binary: (remote) => daemonOf(remote, connecting.piEnvDaemons()),
 	};
 	return connecting.sshConnection(options);

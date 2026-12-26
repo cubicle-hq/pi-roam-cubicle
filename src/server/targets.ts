@@ -1,4 +1,4 @@
-// `CubicleTargets { workspace, machine }` on the server: gives a session's worker the prepared SSH target
+// `CubicleTargets { workspace, machine }` on the server: gives a session's worker a relay ticket (TDD D15)
 // for a `CubicleBox` it is authorized to Work on. Never exposes the Cubicle API key.
 
 import {
@@ -23,10 +23,21 @@ import { CubicleAccess } from "./access.ts";
 export function serveTargets(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(
 		CubicleTargets,
-		({ machine }, _principal, _admitted, self) => {
+		({ workspace, machine }, principal, _admitted, self) => {
 			const access = self.get(CubicleAccess, {});
+			const caller = callerOfPrincipal(principal);
+			// admitWorking lets only agents in, so every session of a workspace holds its own ticket.
+			const holder = `${workspace} ${caller.kind === "agent" ? caller.session : ""}`;
+
 			return {
-				target: (ctx) => access.prepareTarget({ machine }, ctx),
+				target: async (ctx) => {
+					const target = await access.prepareTarget({ machine }, ctx);
+					const worker = { workspace, caller };
+					const { socket, ticket } = await access.relayTicket({ holder, machine, target, worker }, ctx);
+
+					return { socket, ticket, revision: target.revision };
+				},
+				drop: ({ ticket }, ctx) => access.dropTicket({ ticket }, ctx),
 			};
 		},
 		{ admit: admitWorking },

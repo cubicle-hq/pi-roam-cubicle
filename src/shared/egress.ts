@@ -1,0 +1,30 @@
+// The network allow-list a Box-per-chat project shows (PRD D15). Nothing enforces it: Cubicle has no egress rules yet,
+// and the agent has sudo on its Box. The project keeps only the person's additions; these defaults always show.
+
+/** Package registries for Node, Deno, Python, Alpine, Rust and Go, then GitHub (site, API, archives, files) and GitLab. */
+export const DEFAULT_EGRESS_HOSTS: readonly string[] = [
+	"registry.npmjs.org",
+	"registry.yarnpkg.com",
+	"repo.yarnpkg.com",
+	"nodejs.org",
+	"jsr.io",
+	"deno.land",
+	"pypi.org",
+	"files.pythonhosted.org",
+	"dl-cdn.alpinelinux.org",
+	"crates.io",
+	"index.crates.io",
+	"static.crates.io",
+	"static.rust-lang.org",
+	"sh.rustup.rs",
+	"proxy.golang.org",
+	"sum.golang.org",
+	"github.com",
+	"api.github.com",
+	"codeload.github.com",
+	"objects.githubusercontent.com",
+	"raw.githubusercontent.com",
+	"release-assets.githubusercontent.com",
+	"gist.githubusercontent.com",
+	"gitlab.com",
+];

@@ -1,0 +1,21 @@
+.badge {
+	--provider-mark-size: 0.875rem;
+	max-inline-size: 100%;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	box-sizing: border-box;
+	padding: 2px 6px 2px 4px;
+	border: 1px solid var(--badge-border, var(--semantic-color-border-secondary));
+	border-radius: 2px;
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	color: var(--badge-color, var(--semantic-color-text-secondary));
+	min-inline-size: 0;
+}
+.name {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}

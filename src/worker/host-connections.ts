@@ -1,33 +1,39 @@
-// Session worker's SSH connections for `CubicleBox` (`MachineEnvs`):
-// keeps one `pi-env` SSH connection per Box while its prepared target stays the same,
-// and replaces it whenever the Box or account revision changes.
+// Session worker's connections for `CubicleBox` (`MachineEnvs`), each through the server's SSH relay (TDD D15):
+// keeps one `pi-env` connection per Box while its relay target stays the same,
+// and replaces it whenever the Box or account revision changes. A lost connection starts again only once the server's
+// wake gate lets it, so a reconnect can't wake a Box a person or the loop just paused.
 
 import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import type {
+import {
 	Connection,
-	ConnectionFetch,
-	connectionFetch,
-	ExecutionEnv,
-	openProcess,
-	RemoteExecutionEnv,
-	RemoteInfo,
+	type ConnectionFetch,
+	type connectionFetch,
+	type ExecutionEnv,
+	type openProcess,
+	type RemoteExecutionEnv,
+	type RemoteInfo,
 } from "@earendil-works/pi-roam/v1/worker";
 import type { MachineProcess, MachineProcessOptions } from "@earendil-works/pi-roam/v1/worker/environments";
 import type { HarnessLocation } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { CubicleBoxId } from "../contract.ts";
-import type { CubicleTarget } from "../own.ts";
-import { type CubicleSshConnecting, connectToBox, filesOf } from "../shared/ssh-connection.ts";
+import type { CubicleRelayTarget } from "../own.ts";
+import { relayed } from "../shared/relayed.ts";
+import { filesOf } from "../shared/ssh-connection.ts";
 
 /** Runtime dependencies for `BoxConnections`. */
-export type BoxConnecting = CubicleSshConnecting & {
-	readonly lookup: (machine: CubicleBoxId, workspace: WorkspaceId, context: Context) => Promise<CubicleTarget>;
+export type BoxConnecting = {
+	/** Takes one reference to the session's relay ticket for `machine`, through the server's wake gate. */
+	readonly lookup: (machine: CubicleBoxId, workspace: WorkspaceId, context: Context) => Promise<CubicleRelayTarget>;
+	/** Gives back one reference `lookup` took. */
+	readonly drop: (machine: CubicleBoxId, workspace: WorkspaceId, ticket: string) => Promise<void>;
 	readonly RemoteExecutionEnv: typeof RemoteExecutionEnv;
 	readonly openProcess: typeof openProcess;
 	readonly connectionFetch: typeof connectionFetch;
 };
 
 type Kept = {
-	readonly target: CubicleTarget;
+	readonly workspace: WorkspaceId;
+	readonly target: CubicleRelayTarget;
 	readonly connection: Connection;
 	readonly http: ConnectionFetch;
 };
@@ -81,40 +87,45 @@ export class BoxConnections {
 
 	close(): void {
 		this.#closed = true;
-		for (const kept of this.#kept.values()) closeKept(kept);
+		for (const [machine, kept] of this.#kept) this.#close(machine, kept);
 		this.#kept.clear();
 	}
 
 	async #connected(machine: CubicleBoxId, workspace: WorkspaceId, context: Context): Promise<Kept> {
 		const target = await this.#connecting.lookup(machine, workspace, context);
-		if (this.#closed) throw new Error("cubicle: the worker's SSH connections closed");
-		return this.#connectionFor(machine, target);
-	}
-
-	#connectionFor(machine: CubicleBoxId, target: CubicleTarget): Kept {
 		const kept = this.#kept.get(machine);
-		if (kept !== undefined && sameTarget(kept.target, target)) return kept;
-		if (kept !== undefined) closeKept(kept);
-		const { connection } = connectToBox(target, this.#connecting);
-		const next: Kept = { target, connection, http: this.#connecting.connectionFetch(connection) };
+
+		if (this.#closed) {
+			this.#give(machine, workspace, target.ticket);
+			throw new Error("cubicle: the worker's SSH connections closed");
+		}
+
+		// The kept connection already holds a reference to its ticket, so the one this lookup took goes back.
+		if (kept !== undefined && sameTarget(kept.target, target)) {
+			this.#give(machine, workspace, target.ticket);
+
+			return kept;
+		}
+
+		if (kept !== undefined) this.#close(machine, kept);
+		const connection = new Connection({ transport: relayed(target.socket, target.ticket) });
+		const next: Kept = { workspace, target, connection, http: this.#connecting.connectionFetch(connection) };
 		this.#kept.set(machine, next);
+
 		return next;
 	}
+
+	#close(machine: CubicleBoxId, { workspace, target, connection, http }: Kept): void {
+		http.close();
+		void connection.close();
+		this.#give(machine, workspace, target.ticket);
+	}
+
+	#give(machine: CubicleBoxId, workspace: WorkspaceId, ticket: string): void {
+		this.#connecting.drop(machine, workspace, ticket).catch(() => undefined);
+	}
 }
 
-function closeKept({ connection, http }: Kept): void {
-	http.close();
-	connection.close();
-}
-
-function sameTarget(a: CubicleTarget, b: CubicleTarget): boolean {
-	return (
-		a.host === b.host &&
-		a.user === b.user &&
-		a.port === b.port &&
-		a.identityFile === b.identityFile &&
-		a.knownHostsFile === b.knownHostsFile &&
-		a.hostKeyAlias === b.hostKeyAlias &&
-		a.revision === b.revision
-	);
+function sameTarget(a: CubicleRelayTarget, b: CubicleRelayTarget): boolean {
+	return a.socket === b.socket && a.ticket === b.ticket && a.revision === b.revision;
 }
