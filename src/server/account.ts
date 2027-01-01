@@ -15,7 +15,8 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 				if (!owner.value) throw new Error("Only the Pi owner can manage proxy projects.");
 			};
 			const requireOwnerOrServer = () => {
-				if (caller.kind !== "server" && !owner.value) throw new Error("Only the Pi owner can manage proxy projects.");
+				if (caller.kind !== "server" && !owner.value)
+					throw new Error("Only the Pi owner can manage proxy projects.");
 			};
 			const store = self.get(CubicleStore, {});
 			const access = self.get(CubicleAccess, {});
