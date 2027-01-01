@@ -201,6 +201,7 @@ export const CubicleBoxInput = union([
 		boxName: opt(str({ max: 128 })),
 		size: opt(BoxSize),
 		baseImage: opt(BaseImage),
+		snapshotId: opt(str({ max: 128 })),
 		pauseOnIdleSeconds: opt(int({ min: 60 })),
 		environment: opt(str({ max: 128 })),
 		proxyOnly: opt(bool()),

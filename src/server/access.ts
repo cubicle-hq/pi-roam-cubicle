@@ -865,12 +865,14 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 							if (environment && (input.proxyOnly || account.managed))
 								await checkProxyEnvironment(client, environment, ctx.abortSignal);
 							const size = input.size ?? account.defaultSize;
-							const chosenImage = input.baseImage ?? account.defaultBaseImage;
+							const snapshotId = input.snapshotId?.trim() ?? "";
+							const chosenImage = snapshotId !== "" ? "" : (input.baseImage ?? account.defaultBaseImage);
 							const created = await client.boxes.create(
 								{
 									...(input.boxName && input.boxName.trim() !== "" ? { name: input.boxName.trim() } : {}),
 									size,
 									labels: ROAM_LABEL,
+									...(snapshotId !== "" ? { snapshotId } : {}),
 									...(chosenImage !== "" ? { baseImage: chosenImage } : {}),
 									...(input.pauseOnIdleSeconds !== undefined
 										? { pauseOnIdleSeconds: input.pauseOnIdleSeconds }
