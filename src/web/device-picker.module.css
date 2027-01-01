@@ -1,0 +1,12 @@
+.heading {
+	padding-block: var(--semantic-dimension-space-gap-x-small) 0;
+	padding-inline: var(--semantic-dimension-space-padding-large);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.divider {
+	margin: 0 var(--semantic-dimension-space-padding-large);
+	border: 0;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}

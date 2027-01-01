@@ -30,10 +30,10 @@
 		"src/**",
 		"plugin.json",
 		"CHANGELOG.md",
-		"docs/*.png",
+		"docs/guide.md",
 		"docs/*.webp"
 	],
-	"version": "1.0.1",
+	"version": "1.1.1",
 	"type": "module",
 	"exports": {
 		"./contract": "./src/contract.ts"
@@ -42,14 +42,15 @@
 		"node": ">=26.15.1"
 	},
 	"dependencies": {
-		"@cubicle-hq/sdk": "0.5.1"
+		"@cubicle-hq/sdk": "0.5.1",
+		"@novnc/novnc": "1.5.0"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.10.0"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-roam": "file:.pi-roam-tarballs/earendil-works-pi-roam-1.10.0.tgz",
 		"@biomejs/biome": "2.3.5",
+		"@earendil-works/pi-roam": "file:.pi-roam-tarballs/earendil-works-pi-roam-1.10.0.tgz",
 		"@testing-library/dom": "10.4.2",
 		"@testing-library/user-event": "14.6.14",
 		"@types/node": "22.19.19",

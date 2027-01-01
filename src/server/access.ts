@@ -9,6 +9,7 @@ import {
 	arr,
 	bool,
 	type Ctx,
+	constant,
 	type FacetHost,
 	int,
 	invalid,
@@ -41,14 +42,25 @@ import {
 	CubicleAccountId,
 	CubicleBoxId,
 	CubicleBoxInput,
+	DesktopInfo,
 	ListedRemoteBox,
 	PollConnect,
+	ProjectEdit,
+	ProxyEnvironment,
+	type ProxySource,
+	ProxySources,
+	RemoteBoxAction,
+	SecretSource,
+	SetEnvironment,
 	SnapshotResult,
+	validBoxName,
 } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { CubicleTarget } from "../own.ts";
 import { boxesPlugin } from "../plugin.ts";
 import { apiEndpoint, type CubicleClient, type CubicleClientFactory, defaultClientFactory } from "./client.ts";
+import { desktopSocket } from "./desktop.ts";
+import { checkProxyEnvironment, describeEnvironment, readEnvironments } from "./environments.ts";
 import {
 	type Approval,
 	beginApproval,
@@ -62,6 +74,7 @@ import {
 	verifyIdentity,
 } from "./managed.ts";
 import { problemOf } from "./problems.ts";
+import { projectError, publishProject } from "./projects.ts";
 import { CubicleStore, emptyAccount, type StoredAccount, type StoredBox } from "./store.ts";
 
 /** Injectable hooks for `serveAccess` (used by unit tests). */
@@ -101,12 +114,17 @@ export const CubicleAccess = boxesPlugin.local("access", {
 	version: 1,
 	params: {},
 	members: {
+		controllerUrl: str(),
 		/** Per-account last problem in memory (`null`: healthy). */
 		accountProblems: keyed(ProblemDoc),
 		/** Per-Box last problem in memory (`null`: healthy). */
 		boxProblems: keyed(ProblemDoc),
 
 		/** Configures the seeded Cubicle account (stores API key in `pi.secrets`). */
+		sources: method(obj({}), arr(SecretSource)),
+		authorizeSecrets: method(obj({ account: CubicleAccountId }), ApprovalLink),
+		revokeSecrets: method(obj({ account: CubicleAccountId }), nul()),
+		publish: method(obj({ account: CubicleAccountId, args: ProjectEdit }), ProxyEnvironment),
 		beginConnect: method(obj({ account: CubicleAccountId, args: BeginConnect }), ApprovalLink),
 		pollConnect: method(obj({ account: CubicleAccountId, args: PollConnect }), bool()),
 		rotateKey: method(obj({ account: CubicleAccountId }), nul()),
@@ -116,11 +134,17 @@ export const CubicleAccess = boxesPlugin.local("access", {
 		disconnectAccount: method(obj({ account: CubicleAccountId }), nul()),
 		/** Clears pinned SSH Gateway host keys. */
 		clearGatewayTrust: method(obj({ account: CubicleAccountId }), nul()),
-		/** Lists Boxes from the configured Cubicle organization. */
+		/** Environment metadata and Box bindings. */
+		listEnvironments: method(obj({ account: CubicleAccountId }), arr(ProxyEnvironment)),
+		setEnvironment: method(obj({ machine: CubicleBoxId, args: SetEnvironment }), nul()),
+		changeRemoteBox: method(obj({ account: CubicleAccountId, args: RemoteBoxAction }), nul()),
 		listRemoteBoxes: method(obj({ account: CubicleAccountId }), arr(ListedRemoteBox)),
 
 		/** Creates or attaches a Box during `CubicleBox`'s `making` hook. */
 		makeBox: method(obj({ machine: CubicleBoxId, input: CubicleBoxInput }), nul()),
+		beginDesktop: method(obj({ machine: CubicleBoxId }), union([str(), nul()])),
+		desktopInfo: method(obj({ machine: CubicleBoxId }), DesktopInfo),
+		isRunning: method(obj({ machine: CubicleBoxId }), bool()),
 		/** Refreshes a Box's metadata from Cubicle. */
 		refreshBox: method(obj({ machine: CubicleBoxId }), nul()),
 		/** Starts a Box and waits until running. */
@@ -171,12 +195,24 @@ export function gatewayFingerprintOf(keys: readonly string[]): string {
 
 /** Serves `CubicleAccess` on `host`. */
 export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks = {}): void {
-	const createClient = hooks.createClient ?? defaultClientFactory;
+	const factory = hooks.createClient ?? defaultClientFactory;
 	const doScan = hooks.scanHostKey ?? scanHostKey;
 	const doAccept = hooks.acceptHostKey ?? acceptHostKey;
 	const doForget = hooks.forgetHostKey ?? forgetHostKey;
 
+	host.serve(ProxySources, {
+		compose(table) {
+			const entries = new Map<string, ProxySource>();
+			for (const { plugin, value } of table)
+				for (const source of value) {
+					const id = `${plugin}/${source.rule.name}`;
+					if (!entries.has(id)) entries.set(id, source);
+				}
+			return entries;
+		},
+	});
 	host.serve(CubicleAccess, (_params, self) => {
+		const sources = self.registry(ProxySources);
 		const runtime = self.registry(ServerRuntime);
 		const store = self.get(CubicleStore, {});
 		const secrets = self.get(Secrets, {});
@@ -203,6 +239,9 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 			);
 
 		const dataDir = () => join(runtime.value.dataDir, "cubicle");
+		// Keep the Controller fixed for the lifetime of pending approvals and token operations.
+		const controllerUrl = constant(apiEndpoint(dataDir()));
+		const createClient: CubicleClientFactory = (options) => factory({ ...options, apiUrl: controllerUrl.value });
 		const pending = new Map<CubicleAccountId, Approval>();
 		const machines = new Set<CubicleBoxId>();
 		async function resetConnections(ctx: Ctx<PiRoamPrincipal>) {
@@ -247,13 +286,13 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 
 		async function withClient<T>(
 			accountId: CubicleAccountId | undefined,
-			fn: (client: CubicleClient, account: StoredAccount) => Promise<T>,
+			fn: (client: CubicleClient, account: StoredAccount, apiKey: string) => Promise<T>,
 			ctx: Ctx,
 		): Promise<T> {
 			const id = accountId ?? (await findAccountId(ctx));
 			const account = await readAccount(id, ctx);
 			const endpoint = account.managed?.endpoint ?? account.apiUrl;
-			if (account.apiKeyToken && endpoint && endpoint.replace(/\/+$/, "") !== apiEndpoint())
+			if (account.apiKeyToken && endpoint && endpoint.replace(/\/+$/, "") !== controllerUrl.value)
 				throw new Error("Restore the original Cubicle endpoint before using this connection.");
 			if (account.apiKeyToken === "") {
 				throw invalid("args", "cubicle: API key not configured", {
@@ -269,10 +308,19 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 						apiKey,
 						...(account.org === "" ? {} : { org: account.org }),
 					});
-					return fn(client, account);
+					return fn(client, account, apiKey);
 				},
 				ctx,
 			);
+		}
+
+		async function describeDesktop(
+			client: CubicleClient,
+			account: StoredAccount,
+			boxId: string,
+		): Promise<DesktopInfo> {
+			const info = await client.boxes.get(boxId);
+			return { managed: !!account.managed, id: info.id, name: info.name, state: info.state, image: info.baseImage };
 		}
 
 		async function saveBoxFromInfo(
@@ -286,6 +334,7 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 				boxName: info.name,
 				org: info.org.name,
 				boxState: info.state,
+				environment: info.environment ?? "",
 				size: info.size,
 				sshHost: info.ssh.host ?? "",
 				revision: previousRevision + 1,
@@ -319,7 +368,12 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 		}
 
 		async function revokeToken(id: CubicleAccountId, token: string, ctx: Ctx) {
-			await withSecret(secrets, { thing: id, token }, (bytes) => signOut(DECODER.decode(bytes)), ctx);
+			await withSecret(
+				secrets,
+				{ thing: id, token },
+				(bytes) => signOut(controllerUrl.value, DECODER.decode(bytes)),
+				ctx,
+			);
 		}
 
 		// Persist the previous identity until Cubicle confirms its removal. A retry can
@@ -349,7 +403,7 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 				if (current.apiKeyToken && !current.managed) throw new Error("Disconnect the manual account first.");
 				if (
 					current.managed &&
-					(current.managed.connectionId !== connectionId || current.managed.endpoint !== apiEndpoint())
+					(current.managed.connectionId !== connectionId || current.managed.endpoint !== controllerUrl.value)
 				)
 					throw new Error("Disconnect before switching organizations.");
 				const gateway = await gatewayFor(client, connectionId, org);
@@ -364,8 +418,9 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 					bytes.fill(0);
 				}
 				const managed = {
+					...(current.managed?.writer ? { writer: current.managed.writer } : {}),
 					...key,
-					endpoint: apiEndpoint(),
+					endpoint: controllerUrl.value,
 					connectionId,
 					expiresAt: grant.expiresAt,
 					...(current.managed
@@ -393,7 +448,7 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 			} catch (error) {
 				if (key) await retire(dir, client, key);
 				if (token) await secrets.remove({ thing: id, token }, ctx);
-				await signOut(grant.token);
+				await signOut(controllerUrl.value, grant.token);
 				throw error;
 			}
 			await resetConnections(ctx);
@@ -401,15 +456,84 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 			await setAccountProblem(id, null, ctx);
 		}
 
+		async function clearWriter(account: CubicleAccountId, current: StoredAccount, ctx: Ctx) {
+			const writer = current.managed?.writer;
+			if (!writer || !current.managed) return;
+			if (current.managed.endpoint !== controllerUrl.value) throw projectError();
+			await revokeToken(account, writer.token, ctx);
+			const { writer: _writer, ...managed } = current.managed;
+			await store.setAccount({ thing: account, account: { ...current, managed } }, ctx);
+			await secrets.remove({ thing: account, token: writer.token }, ctx);
+		}
 		return {
+			controllerUrl,
 			accountProblems,
 			boxProblems,
 
+			sources: async () => Array.from(sources.value, ([id, source]) => ({ id, rule: source.rule })),
+			authorizeSecrets: ({ account }, ctx) =>
+				exclusive(async () => {
+					const current = await readAccount(account, ctx);
+					if (!current.managed || current.managed.endpoint !== controllerUrl.value) throw projectError();
+					await withClient(
+						account,
+						async (client) => {
+							const connection = (await client.me()).apiKey?.connection;
+							if (
+								!connection?.permissions.includes("environments:use") ||
+								!connection.permissions.includes("environments:read")
+							)
+								throw invalid("args", "missing permissions", {
+									message: messages.message("environmentDenied"),
+								});
+						},
+						ctx,
+					);
+					const attempt = await beginApproval(controllerUrl.value, false, false, ctx.abortSignal, true);
+					pending.set(account, attempt);
+					return { userCode: attempt.userCode, url: attempt.verificationUriComplete, interval: attempt.interval };
+				}),
+			revokeSecrets: ({ account }, ctx) =>
+				exclusive(async () => {
+					pending.delete(account);
+					await clearWriter(account, await readAccount(account, ctx), ctx);
+					return null;
+				}),
+			publish: ({ account, args }, ctx) =>
+				exclusive(async () => {
+					const current = await readAccount(account, ctx);
+					const writer = current.managed?.writer;
+					if (
+						!writer ||
+						Date.parse(writer.expiresAt) <= Date.now() ||
+						args.org !== current.org ||
+						args.endpoint !== controllerUrl.value ||
+						current.managed?.endpoint !== controllerUrl.value
+					)
+						throw projectError();
+					return withSecret(
+						secrets,
+						{ thing: account, token: writer.token },
+						(bytes) =>
+							publishProject(
+								createClient({ org: current.org, apiKey: DECODER.decode(bytes) }),
+								args,
+								sources.value,
+								ctx.abortSignal,
+							),
+						ctx,
+					);
+				}),
 			beginConnect: ({ account, args }, ctx) =>
 				exclusive(async () => {
 					const current = await readAccount(account, ctx);
 					if (current.apiKeyToken && !current.managed) throw new Error("Disconnect the manual account first.");
-					const attempt = await beginApproval(args.allowDelete, ctx.abortSignal);
+					const attempt = await beginApproval(
+						controllerUrl.value,
+						args.allowDelete,
+						args.allowEnvironments ?? false,
+						ctx.abortSignal,
+					);
 					pending.set(account, attempt);
 					return { userCode: attempt.userCode, url: attempt.verificationUriComplete, interval: attempt.interval };
 				}),
@@ -418,10 +542,39 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 					const attempt = pending.get(account);
 					if (!attempt || attempt.userCode !== args.userCode) throw new Error("Start a new Cubicle connection.");
 					const current = await readAccount(account, ctx);
-					const grant = await pollApproval(attempt, ctx.abortSignal);
+					const grant = await pollApproval(controllerUrl.value, attempt, ctx.abortSignal);
 					if (!grant) return false;
 					pending.delete(account);
-					await finishApproval(account, current, grant, ctx);
+					if (attempt.application === "pi-roam-secrets") {
+						const bytes = ENCODER.encode(grant.token);
+						let token = "";
+						try {
+							if (
+								!current.managed ||
+								current.org !== grant.connection.org.name ||
+								current.managed.endpoint !== controllerUrl.value
+							)
+								throw projectError();
+							await clearWriter(account, current, ctx);
+							token = await secrets.put({ thing: account, value: bytes }, ctx);
+							await store.setAccount(
+								{
+									thing: account,
+									account: {
+										...current,
+										managed: { ...current.managed, writer: { token, expiresAt: grant.expiresAt } },
+									},
+								},
+								ctx,
+							);
+						} catch {
+							if (token) await secrets.remove({ thing: account, token }, ctx);
+							await signOut(controllerUrl.value, grant.token);
+							throw projectError();
+						} finally {
+							bytes.fill(0);
+						}
+					} else await finishApproval(account, current, grant, ctx);
 					return true;
 				}),
 			checkConnection: ({ account }, ctx) =>
@@ -520,7 +673,7 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 					const next: StoredAccount = {
 						...current,
 						apiKeyToken: token,
-						...(providedKey ? { apiUrl: apiEndpoint() } : {}),
+						...(providedKey ? { apiUrl: controllerUrl.value } : {}),
 						org: nextOrg,
 						sshIdentityFile: nextIdentity,
 						defaultSize: nextSize,
@@ -538,6 +691,7 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 				exclusive(async () => {
 					pending.delete(account);
 					const current = await readAccount(account, ctx);
+					await clearWriter(account, current, ctx);
 					const { managed, ...rest } = current;
 					let warning: Problem | null = null;
 					if (managed) {
@@ -602,6 +756,75 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 					return null;
 				}),
 
+			listEnvironments: ({ account }, ctx) =>
+				withClient(
+					account,
+					async (client) =>
+						(await readEnvironments(() => client.environments.list({ signal: ctx.abortSignal }))).map(
+							describeEnvironment,
+						),
+					ctx,
+				),
+			setEnvironment: async ({ machine, args: { environment } }, ctx) => {
+				const box = await readBox(machine, ctx);
+				const info = await withClient(
+					undefined,
+					async (client, account) => {
+						if (account.org && account.org !== box.org)
+							throw invalid("args", "cubicle: organization mismatch", {
+								message: messages.message("environmentFailed"),
+							});
+						if (environment !== null) await checkProxyEnvironment(client, environment, ctx.abortSignal, box.org);
+						return client.boxes.update(box.boxId, { environment }, { signal: ctx.abortSignal });
+					},
+					ctx,
+				);
+				await saveBoxFromInfo(machine, info, box.revision, ctx);
+				if (machines.has(machine)) await reconnectMachine(machine, ctx);
+				return null;
+			},
+			changeRemoteBox: async ({ account, args: { id, org, name, change } }, ctx) => {
+				const options = { signal: ctx.abortSignal };
+				const info = await withClient(
+					account,
+					async (client, stored) => {
+						const box = await client.boxes.get(id, options);
+						if (
+							box.id !== id ||
+							box.org.name !== org ||
+							(stored.org && stored.org !== org) ||
+							box.name !== name ||
+							box.labels["pi-roam"] !== ROAM_LABEL["pi-roam"] ||
+							(box.state !== "running" && box.state !== "paused") ||
+							(change.kind === "start" && box.state !== "paused") ||
+							(change.kind === "pause" && box.state !== "running")
+						) {
+							throw invalid("args", "cubicle: Box changed", { message: messages.message("remoteBoxChanged") });
+						}
+						if (change.kind === "rename") {
+							if (!validBoxName(change.name))
+								throw invalid("args", "cubicle: invalid name", { message: messages.message("renameRules") });
+							try {
+								return await client.boxes.update(id, { name: change.name }, options);
+							} catch (error) {
+								if (error instanceof CubicleApiError && error.code === "name_taken")
+									throw invalid("args", "cubicle: Box name taken", {
+										message: messages.message("boxNameTaken"),
+									});
+								throw error;
+							}
+						}
+						return change.kind === "start" ? client.boxes.start(id, options) : client.boxes.pause(id, options);
+					},
+					ctx,
+				);
+				const linked = await store.syncRemoteBox({ id, org, name: info.name, state: info.state }, ctx);
+				for (const machine of linked) {
+					await setBoxProblem(machine, null, ctx);
+					if (change.kind !== "rename" && machines.has(machine)) await reconnectMachine(machine, ctx);
+				}
+				return null;
+			},
 			listRemoteBoxes: async ({ account: accountId }, ctx) => {
 				try {
 					const rows = await withClient(
@@ -615,6 +838,7 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 									org: box.org.name,
 									state: box.state,
 									size: box.size,
+									...(box.environment ? { environment: box.environment } : {}),
 									sshHost: box.ssh.host,
 								});
 							}
@@ -636,6 +860,10 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 					async (client, account) => {
 						let info: BoxInfo;
 						if (input.mode === "create") {
+							const environment = input.environment?.trim();
+							// Managed grants must never enable the old direct-secret path.
+							if (environment && (input.proxyOnly || account.managed))
+								await checkProxyEnvironment(client, environment, ctx.abortSignal);
 							const size = input.size ?? account.defaultSize;
 							const chosenImage = input.baseImage ?? account.defaultBaseImage;
 							const created = await client.boxes.create(
@@ -647,9 +875,7 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 									...(input.pauseOnIdleSeconds !== undefined
 										? { pauseOnIdleSeconds: input.pauseOnIdleSeconds }
 										: {}),
-									...(input.environment && input.environment.trim() !== ""
-										? { environment: input.environment.trim() }
-										: {}),
+									...(environment ? { environment } : {}),
 								},
 								{ signal: ctx.abortSignal },
 							);
@@ -668,6 +894,29 @@ export function serveAccess(host: FacetHost<PiRoamPrincipal>, hooks: AccessHooks
 				return null;
 			},
 
+			desktopInfo: async ({ machine }, ctx) => {
+				const box = await readBox(machine, ctx);
+				return withClient(undefined, (client, account) => describeDesktop(client, account, box.boxId), ctx);
+			},
+			beginDesktop: async ({ machine }, ctx) => {
+				const box = await readBox(machine, ctx);
+				return withClient(
+					undefined,
+					async (client, account, key) =>
+						desktopSocket(
+							controllerUrl.value,
+							key,
+							await describeDesktop(client, account, box.boxId),
+							ctx.abortSignal,
+						),
+					ctx,
+				);
+			},
+			isRunning: async ({ machine }, ctx) => {
+				const box = await readBox(machine, ctx);
+				const info = await withClient(undefined, (client) => client.boxes.get(box.boxId), ctx);
+				return info.state === "running";
+			},
 			refreshBox: async ({ machine }, ctx) => {
 				const box = await readBox(machine, ctx);
 				try {

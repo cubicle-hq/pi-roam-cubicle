@@ -46,13 +46,54 @@ export const ListedRemoteBox = obj({
 	org: str(),
 	state: str(),
 	size: str(),
+	environment: opt(str()),
 	sshHost: union([str(), nul()]),
 });
 export type ListedRemoteBox = Static<typeof ListedRemoteBox>;
 
+export const RemoteBoxAction = obj({
+	id: str({ min: 1, max: 128 }),
+	org: str(),
+	name: str(),
+	change: union([
+		obj({ kind: oneOf("pause", "start") }),
+		obj({ kind: lit("rename"), name: str({ min: 1, max: 63 }) }),
+	]),
+});
+export type RemoteBoxAction = Static<typeof RemoteBoxAction>;
+export const validBoxName = (name: string) => /^[a-z0-9][a-z0-9-]{0,62}$/.test(name);
+
+export const ProxyRule = obj({
+	name: str(),
+	mode: oneOf("reference", "automatic"),
+	auth: oneOf("bearer", "x-api-key"),
+	hosts: arr(str()),
+	methods: arr(str()),
+	paths: arr(str()),
+});
+export type ProxyRule = Static<typeof ProxyRule>;
+export const ProjectEdit = obj({
+	org: str(),
+	endpoint: str(),
+	project: str(),
+	create: bool(),
+	changes: arr(obj({ rule: ProxyRule, input: union([obj({ value: str() }), obj({ source: str() }), nul()]) })),
+});
+export type ProjectEdit = Static<typeof ProjectEdit>;
+export const SecretSource = obj({ id: str(), rule: ProxyRule });
+export const ProxyEnvironment = obj({
+	boxCount: opt(int()),
+	name: str(),
+	directSecrets: int(),
+	plainVariables: int(),
+	rules: arr(ProxyRule),
+});
+export type ProxyEnvironment = Static<typeof ProxyEnvironment>;
+export const SetEnvironment = obj({ environment: union([str({ min: 1, max: 63 }), nul()]) });
+
 export const ApprovalLink = obj({ userCode: str(), url: str(), interval: int() });
 export type ApprovalLink = Static<typeof ApprovalLink>;
-export const BeginConnect = obj({ allowDelete: bool() });
+export const BeginConnect = obj({ allowDelete: bool(), allowEnvironments: opt(bool()) });
 export const PollConnect = obj({ userCode: str() });
 
 /** Result of configuring the Cubicle account. */
@@ -81,6 +122,9 @@ export const CubicleAccount = boxesPlugin.thing("account", {
 	input: obj({}),
 	state: {
 		configured: bool(),
+		secretOwner: bool(),
+		secretExpiry: str(),
+		controllerUrl: str(),
 		managedFingerprint: str(),
 		expiresAt: str(),
 		org: str(),
@@ -91,6 +135,10 @@ export const CubicleAccount = boxesPlugin.thing("account", {
 		problem: union([Problem, nul()]),
 	},
 	methods: {
+		authorizeSecrets: method(obj({}), ApprovalLink),
+		revokeSecrets: method(obj({}), nul()),
+		publish: method(ProjectEdit, ProxyEnvironment),
+		sources: method(obj({}), arr(SecretSource)),
 		beginConnect: method(BeginConnect, ApprovalLink),
 		pollConnect: method(PollConnect, bool()),
 		rotateKey: method(obj({}), nul()),
@@ -99,8 +147,10 @@ export const CubicleAccount = boxesPlugin.thing("account", {
 		configure: method(ConfigureAccountArgs, ConfigureResult),
 		/** Removes the stored API key from Pi Secrets. */
 		disconnect: method(obj({}), nul()),
-		/** Lists Boxes currently in the configured Cubicle organization. */
+		/** Lists Environment policy metadata without variable values. */
+		listEnvironments: method(obj({}), arr(ProxyEnvironment)),
 		listRemoteBoxes: method(obj({}), arr(ListedRemoteBox)),
+		changeRemoteBox: method(RemoteBoxAction, nul()),
 		/** Clears the pinned SSH Gateway host keys so the next connection re-scans them. */
 		clearGatewayTrust: method(obj({}), nul()),
 	},
@@ -111,6 +161,13 @@ export const CubicleAccount = boxesPlugin.thing("account", {
 			atLeast: admin,
 			gives: [
 				"configured",
+				"secretOwner",
+				"secretExpiry",
+				"authorizeSecrets",
+				"revokeSecrets",
+				"publish",
+				"sources",
+				"controllerUrl",
 				"managedFingerprint",
 				"expiresAt",
 				"beginConnect",
@@ -125,7 +182,9 @@ export const CubicleAccount = boxesPlugin.thing("account", {
 				"problem",
 				"configure",
 				"disconnect",
+				"listEnvironments",
 				"listRemoteBoxes",
+				"changeRemoteBox",
 				"clearGatewayTrust",
 			],
 		},
@@ -144,6 +203,7 @@ export const CubicleBoxInput = union([
 		baseImage: opt(BaseImage),
 		pauseOnIdleSeconds: opt(int({ min: 60 })),
 		environment: opt(str({ max: 128 })),
+		proxyOnly: opt(bool()),
 	}),
 	obj({
 		mode: lit("attach"),
@@ -160,6 +220,8 @@ export const SnapshotResult = obj({
 });
 export type SnapshotResult = Static<typeof SnapshotResult>;
 
+export const DesktopInfo = obj({ managed: bool(), id: str(), image: str(), state: str(), name: str() });
+export type DesktopInfo = Static<typeof DesktopInfo>;
 /**
  * A Cubicle Box registered as a Pi Roam Machine (`implements: Machine`).
  * Connects over Cubicle's SSH Gateway (`ssh <boxId>@<sshHost>`) using `pi-env`.
@@ -174,12 +236,17 @@ export const CubicleBox = boxesPlugin.thing("box", {
 		boxName: str(),
 		org: str(),
 		boxState: str(),
+		environment: str(),
 		size: str(),
 		sshHost: str(),
 		problem: union([Problem, nul()]),
 	},
 	methods: {
-		/** Fetches the latest Box metadata from Cubicle. */
+		desktopInfo: method(obj({}), DesktopInfo),
+		beginDesktop: method(obj({}), union([str(), nul()])),
+		listeningPorts: method(obj({}), union([arr(int()), nul()])),
+		/** Replaces the Box Environment with a proxy Environment or detaches it. */
+		setEnvironment: method(SetEnvironment, nul()),
 		refresh: method(obj({}), nul()),
 		/** Starts the Box and waits until it is running. */
 		start: method(obj({}), nul()),
@@ -191,6 +258,19 @@ export const CubicleBox = boxesPlugin.thing("box", {
 		deleteRemote: method(obj({}), nul()),
 	},
 	ticks: {
+		desktop: {
+			label: messages.message("tickDesktop"),
+			for: "people",
+			atLeast: editor,
+			gives: ["desktopInfo", "beginDesktop"],
+		},
+		ports: {
+			label: messages.message("tickPorts"),
+			for: "people",
+			atLeast: editor,
+			gives: ["listeningPorts"],
+		},
+		secrets: { label: messages.message("tickSecrets"), for: "people", atLeast: admin, gives: ["setEnvironment"] },
 		edit: {
 			label: messages.message("tickEdit"),
 			atLeast: editor,
@@ -199,6 +279,7 @@ export const CubicleBox = boxesPlugin.thing("box", {
 				"boxName",
 				"org",
 				"boxState",
+				"environment",
 				"size",
 				"sshHost",
 				"problem",
@@ -242,6 +323,7 @@ export const CubiclePreview = boxesPlugin.thing("preview", {
 		problem: union([Problem, nul()]),
 	},
 	methods: {
+		pageTitle: method(obj({}), str()),
 		/** Navigates the embedded preview to a different path on the same port. */
 		navigate: method(obj({ path: str({ max: 1024 }) }), nul()),
 		/** Refreshes the Cubicle Preview link (regenerates the browser token after a restart). */
@@ -251,15 +333,25 @@ export const CubiclePreview = boxesPlugin.thing("preview", {
 		read: {
 			label: messages.message("tickPreviewRead"),
 			atLeast: viewer,
-			gives: ["box", "port", "path", "url", "problem", "refresh"],
+			gives: ["box", "port", "path", "url", "problem", "pageTitle", "refresh"],
 		},
 		edit: {
 			label: messages.message("tickPreviewEdit"),
 			atLeast: participant,
-			gives: ["box", "port", "path", "url", "problem", "refresh", "navigate"],
+			gives: ["box", "port", "path", "url", "problem", "pageTitle", "refresh", "navigate"],
 		},
 	},
 });
 
 export type CubiclePreviewId = IdOf<typeof CubiclePreview>;
 export const CubiclePreviewId = str<CubiclePreviewId>();
+
+// Server contributions only. The source owns consent and can only publish to its fixed policy.
+export type ProxySource = {
+	rule: ProxyRule;
+	provide(target: { org: string; endpoint: string; project: string }, signal?: AbortSignal): Promise<Uint8Array>;
+};
+export const ProxySources = boxesPlugin.registry<readonly ProxySource[], ReadonlyMap<string, ProxySource>>(
+	"proxy-sources",
+	{ version: 1 },
+);

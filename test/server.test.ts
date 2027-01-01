@@ -6,7 +6,7 @@ import { cp, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:f
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx, until, Workspace } from "@earendil-works/pi-roam/v1";
@@ -22,6 +22,7 @@ import {
 	type CubiclePreviewId,
 } from "../src/contract.ts";
 import { CubicleAccess } from "../src/server/access.ts";
+import { apiEndpoint, PROD_API_URL } from "../src/server/client.ts";
 import { CubicleStore } from "../src/server/store.ts";
 
 const gatewayKey = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${"A".repeat(43)}`;
@@ -39,6 +40,25 @@ async function startFakeCubicleApi() {
 		permissions: ["boxes:read", "boxes:write", "boxes:connect"],
 	};
 	const logouts: string[] = [];
+	let environment: string | null = null;
+	const proxy = { mode: "reference", hosts: ["api.example.com"], auth: "bearer", extra: "do-not-forward" };
+	const environments = [
+		{
+			name: "agent",
+			variables: [
+				{ name: "TOKEN", secret: true, proxy },
+				{ name: "COLOR", secret: false, value: "do-not-forward" },
+			],
+		},
+		{
+			name: "mixed",
+			variables: [
+				{ name: "TOKEN", secret: true, proxy },
+				{ name: "DIRECT", secret: true },
+			],
+		},
+	];
+	const writes: unknown[] = [];
 	let grants = 0;
 	let boxState = "running";
 	let boxName = "dev-box";
@@ -53,7 +73,7 @@ async function startFakeCubicleApi() {
 		org: { id: "o1", name: "acme" },
 		size: "small",
 		baseImage: "debian-cloud",
-		environment: null,
+		environment,
 		labels,
 		state: boxState,
 		memorySaved: boxState === "paused",
@@ -87,6 +107,16 @@ async function startFakeCubicleApi() {
 		};
 
 		if (url.pathname === "/v1/auth/device") {
+			if (body.clientId === "pi-roam-secrets") {
+				assert.deepEqual(body.scope, ["environments:write"]);
+				return json(200, {
+					deviceCode: "writer",
+					userCode: "5678",
+					verificationUriComplete: "https://example.org/approve",
+					expiresIn: 60,
+					interval: 1,
+				});
+			}
 			assert.equal(body.clientId, "pi-roam");
 			assert.deepEqual(body.scope, connection.permissions);
 			return json(200, {
@@ -98,6 +128,13 @@ async function startFakeCubicleApi() {
 			});
 		}
 		if (url.pathname === "/v1/auth/device/token") {
+			if (body.deviceCode === "writer")
+				return json(200, {
+					token: "cbk_managedwriter",
+					tokenType: "api_key",
+					expiresAt: new Date(Date.now() + 60000).toISOString(),
+					connection: { ...connection, applicationId: "pi-roam-secrets" },
+				});
 			assert.equal(body.deviceCode, "private");
 			return json(200, {
 				token: `cbk_managed${++grants}`,
@@ -139,6 +176,18 @@ async function startFakeCubicleApi() {
 			});
 		}
 
+		if ((method === "POST" || method === "PATCH") && url.pathname.startsWith("/v1/orgs/acme/environments")) {
+			assert.equal(auth, "Bearer cbk_managedwriter");
+			writes.push(body);
+			return json(200, {
+				name: "pi-test",
+				variables: body.variables.TOKEN ? [{ name: "TOKEN", secret: true, proxy }] : [],
+			});
+		}
+		if (method === "GET" && url.pathname === "/v1/orgs/acme/environments")
+			return json(200, { items: environments, next: null });
+		const matched = environments.find((env) => url.pathname === `/v1/orgs/acme/environments/${env.name}`);
+		if (method === "GET" && matched) return json(200, matched);
 		if (method === "GET" && url.pathname === "/v1/boxes") {
 			const matches = url.searchParams.getAll("label").every((filter) => {
 				const [key, value] = filter.split(":");
@@ -148,6 +197,8 @@ async function startFakeCubicleApi() {
 		}
 
 		if (method === "POST" && url.pathname === "/v1/boxes") {
+			writes.push(body);
+			environment = body.environment ?? null;
 			labels = body.labels ?? {};
 			boxName = body.name ?? "dev-box";
 			boxState = "running";
@@ -156,6 +207,9 @@ async function startFakeCubicleApi() {
 		}
 
 		if (method === "PATCH" && url.pathname === `/v1/boxes/${BOX_ID}`) {
+			writes.push(body);
+			if ("environment" in body) environment = body.environment;
+			if ("name" in body) boxName = body.name;
 			Object.assign(labels, body.labels);
 			return json(200, boxPayload());
 		}
@@ -225,6 +279,8 @@ async function startFakeCubicleApi() {
 	const { port } = server.address() as AddressInfo;
 	return {
 		keys,
+		writes,
+		connection,
 		gateway,
 		logouts,
 		apiUrl: `http://127.0.0.1:${port}`,
@@ -239,6 +295,52 @@ async function startFakeCubicleApi() {
 			return new Promise<void>((resolve) => server.close(() => resolve()));
 		},
 	};
+}
+
+async function stageProvider(dir: string) {
+	const provider = `${dir}-provider`;
+	await mkdir(join(provider, "src"), { recursive: true });
+	await writeFile(
+		join(provider, "plugin.json"),
+		JSON.stringify({
+			name: "test.keys",
+			version: "1.0.0",
+			title: "Test keys",
+			description: "Offers a dummy key",
+			icon: "cloud",
+			requires: ["cubicle.boxes"],
+		}),
+	);
+	await writeFile(
+		join(provider, "src/plugin.ts"),
+		'import {plugin} from "@earendil-works/pi-roam/v1";export const keys=plugin("test.keys");',
+	);
+	await writeFile(
+		join(provider, "package.json"),
+		JSON.stringify({ name: "test-keys", type: "module", dependencies: { "@cubicle-hq/pi-roam-cubicle": "1.0.1" } }),
+	);
+	const dep = join(provider, "node_modules/@cubicle-hq/pi-roam-cubicle");
+	await mkdir(join(dep, "src"), { recursive: true });
+	for (const file of ["contract.ts", "plugin.ts", "messages.ts"])
+		await cp(join(dir, "src", file), join(dep, "src", file));
+	await cp(join(dir, "package.json"), join(dep, "package.json"));
+	await writeFile(
+		join(provider, "src/server.ts"),
+		`
+ import {defineFacet} from "@earendil-works/pi-roam/v1";
+ import {ProxySources} from "@cubicle-hq/pi-roam-cubicle/contract";
+ export default defineFacet((_host,self)=>{
+ self.contribute(ProxySources,[{
+ rule:{name:"TOKEN",mode:"reference",auth:"bearer",hosts:["api.example.com"],paths:[],methods:[]},
+ async provide(target){
+ if(target.org!=="acme"||target.project!=="pi-test")throw new Error("Unapproved destination");
+ return new TextEncoder().encode("offered-key");
+ }
+ }]);
+ });
+ `,
+	);
+	return provider;
 }
 
 async function stagePluginDir(): Promise<string> {
@@ -259,6 +361,33 @@ export default cubicleServer({scanHostKey:async target=>({lines:[target.hostKeyA
 	return dir;
 }
 
+it("keeps the desktop Controller override per Pi and honors explicit server configuration", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "cubicle-controller-"));
+	const previous = process.env.CUBICLE_API_URL;
+	try {
+		delete process.env.CUBICLE_API_URL;
+		assert.equal(apiEndpoint(dir), PROD_API_URL);
+		const path = join(dir, "api-url");
+		await writeFile(path, "https://staging.example.org/\n");
+		assert.equal(apiEndpoint(dir), "https://staging.example.org");
+		assert.equal(apiEndpoint(), PROD_API_URL);
+		for (const invalid of [
+			"http://staging.example.org",
+			"https://user:pass@example.org",
+			"https://example.org/?token=test",
+		]) {
+			await writeFile(path, invalid);
+			assert.throws(() => apiEndpoint(dir));
+		}
+		process.env.CUBICLE_API_URL = "https://override.example.org";
+		assert.equal(apiEndpoint(dir), process.env.CUBICLE_API_URL);
+	} finally {
+		if (previous === undefined) delete process.env.CUBICLE_API_URL;
+		else process.env.CUBICLE_API_URL = previous;
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
 describe("cubicle.boxes integration", () => {
 	let api: Awaited<ReturnType<typeof startFakeCubicleApi>>;
 	let server: TestServer;
@@ -270,7 +399,7 @@ describe("cubicle.boxes integration", () => {
 		previousApiUrl = process.env.CUBICLE_API_URL;
 		process.env.CUBICLE_API_URL = api.apiUrl;
 		stagedDir = await stagePluginDir();
-		server = await testServer({ plugins: [stagedDir] }, ctx);
+		server = await testServer({ plugins: [stagedDir, await stageProvider(stagedDir)] }, ctx);
 	});
 
 	afterEach(async () => {
@@ -281,7 +410,8 @@ describe("cubicle.boxes integration", () => {
 		} else {
 			process.env.CUBICLE_API_URL = previousApiUrl;
 		}
-		if (stagedDir) await rm(stagedDir, { recursive: true, force: true });
+		if (stagedDir)
+			for (const dir of [stagedDir, `${stagedDir}-provider`]) await rm(dir, { recursive: true, force: true });
 	});
 
 	async function configureAccount() {
@@ -305,6 +435,7 @@ describe("cubicle.boxes integration", () => {
 			async (c) => {
 				const account = await c.get(CubicleAccount.contract, { workspace: pi, thing: accountId });
 				await until(account.configured!, (v) => v === false, within("unconfigured", c));
+				await until(account.controllerUrl!, (v) => v === api.apiUrl, within("controller", c));
 				const res = await account.configure!(
 					{
 						apiKey: "cb_live_test_key",
@@ -417,14 +548,128 @@ describe("cubicle.boxes integration", () => {
 			{ principal: me },
 		);
 	});
+	it("requests Environment access only when selected and blocks direct secrets on managed creation", async () => {
+		const { me, pi, accountId } = await configureAccount();
+		await server.host.root(
+			async (c) => {
+				const account = await c.get(CubicleAccount.contract, { workspace: pi, thing: accountId });
+				await account.disconnect!({}, c);
+				api.connection.permissions.push("environments:read", "environments:use");
+				const result = await account.beginConnect!({ allowDelete: false, allowEnvironments: true }, c);
+				await new Promise((resolve) => setTimeout(resolve, result.interval + 50));
+				assert.equal(await account.pollConnect!({ userCode: result.userCode }, c), true);
+				const ws = await c.get(Workspace, { workspace: pi });
+				await assert.rejects(
+					ws.makeThing!(
+						{ kind: CubicleBox.name, name: "Unsafe", input: { mode: "create", environment: "mixed" } },
+						c,
+					),
+				);
+				assert.equal(api.writes.length, 0);
+				const request = {
+					org: "acme",
+					endpoint: api.apiUrl,
+					project: "pi-test",
+					create: true,
+					changes: [
+						{
+							rule: {
+								name: "TOKEN",
+								auth: "bearer",
+								hosts: ["api.example.com"],
+								methods: [],
+								paths: [],
+								mode: "reference",
+							},
+							input: { value: "sample-key" },
+						},
+					],
+				} satisfies import("../src/contract.ts").ProjectEdit;
+				await assert.rejects(account.publish!(request, c));
+				const writer = await account.authorizeSecrets!({}, c);
+				await new Promise((resolve) => setTimeout(resolve, writer.interval + 50));
+				assert.equal(await account.pollConnect!({ userCode: writer.userCode }, c), true);
+				await assert.rejects(account.publish!({ ...request, org: "other" }, c));
+				const offered = await account.sources!({}, c);
+				assert.deepEqual(offered, [{ id: `${basename(stagedDir)}-provider/TOKEN`, rule: request.changes[0].rule }]);
+				const published = await account.publish!(request, c);
+				assert.doesNotMatch(JSON.stringify(published), /sample-key/);
+				assert.deepEqual(api.writes[0], {
+					name: "pi-test",
+					variables: {
+						TOKEN: {
+							value: "sample-key",
+							secret: true,
+							proxy: { mode: "reference", auth: "bearer", hosts: ["api.example.com"] },
+						},
+					},
+				});
+				const rotated = await account.publish!(
+					{ ...request, create: false, changes: [{ rule: offered[0]!.rule, input: { source: offered[0]!.id } }] },
+					c,
+				);
+				assert.doesNotMatch(JSON.stringify(rotated), /offered-key/);
+				assert.match(JSON.stringify(api.writes[1]), /offered-key/);
+				await account.publish!(
+					{ ...request, create: false, changes: [{ rule: request.changes[0].rule, input: null }] },
+					c,
+				);
+				assert.deepEqual(api.writes[2], { variables: { TOKEN: null } });
+				await account.revokeSecrets!({}, c);
+				await assert.rejects(account.publish!(request, c));
+				assert.ok(api.logouts.includes("Bearer cbk_managedwriter"));
+			},
+			ctx,
+			{ principal: me },
+		);
+	});
+	it("lists policy metadata, validates attachments and sends only the Environment name", async () => {
+		const { me, pi, accountId } = await configureAccount();
+		await server.host.root(
+			async (c) => {
+				const account = await c.get(CubicleAccount.contract, { workspace: pi, thing: accountId });
+				const items = await account.listEnvironments!({}, c);
+				assert.doesNotMatch(JSON.stringify(items), /do-not-forward/);
+				assert.equal(items[0]?.plainVariables, 1);
+				assert.deepEqual(items[0]?.rules, [
+					{ name: "TOKEN", hosts: ["api.example.com"], mode: "reference", auth: "bearer", methods: [], paths: [] },
+				]);
+				assert.equal(items[1]?.directSecrets, 1);
+				const ws = await c.get(Workspace, { workspace: pi });
+				const { thing } = await ws.makeThing!(
+					{
+						kind: CubicleBox.name,
+						name: "Agent",
+						input: { mode: "create", environment: "agent", proxyOnly: true },
+					},
+					c,
+				);
+				const box = await c.get(CubicleBox.contract, { workspace: pi, thing: thing as CubicleBoxId });
+				await until(box.environment!, (v) => v === "agent", within("attached", c));
+				assert.equal((await account.listRemoteBoxes!({}, c))[0]?.environment, "agent");
+				assert.equal((api.writes[0] as { environment: string }).environment, "agent");
+				assert.doesNotMatch(JSON.stringify(api.writes), /proxy|TOKEN|do-not-forward/);
+				await assert.rejects(box.setEnvironment!({ environment: "mixed" }, c));
+				await assert.rejects(box.setEnvironment!({ environment: "missing" }, c));
+				await box.setEnvironment!({ environment: null }, c);
+				await until(box.environment!, (v) => v === "", within("detached", c));
+				await box.setEnvironment!({ environment: "agent" }, c);
+				assert.deepEqual(api.writes.slice(1), [{ environment: null }, { environment: "agent" }]);
+			},
+			ctx,
+			{ principal: me },
+		);
+	});
 	it("lists only labeled Boxes after attachment", async () => {
 		const { me, pi, accountId } = await configureAccount();
 		await server.host.root(
 			async (c) => {
 				const account = await c.get(CubicleAccount.contract, { workspace: pi, thing: accountId });
 				assert.deepEqual(await account.listRemoteBoxes!({}, c), []);
+				const target = { id: BOX_ID, name: "dev-box", org: "acme" };
+				await assert.rejects(account.changeRemoteBox!({ ...target, change: { kind: "pause" } }, c));
 				const ws = await c.get(Workspace, { workspace: pi });
-				await ws.makeThing!(
+				const { thing } = await ws.makeThing!(
 					{ kind: CubicleBox.name, name: "Attached", input: { mode: "attach", boxRef: BOX_ID } },
 					c,
 				);
@@ -432,6 +677,19 @@ describe("cubicle.boxes integration", () => {
 				assert.deepEqual(api.labels, { team: "dev", "pi-roam": "true" });
 				assert.equal(remote.length, 1);
 				assert.equal(remote[0]?.name, "dev-box");
+				const box = await c.get(CubicleBox.contract, { workspace: pi, thing: thing as CubicleBoxId });
+				await assert.rejects(account.changeRemoteBox!({ ...target, org: "other", change: { kind: "pause" } }, c));
+				await assert.rejects(
+					account.changeRemoteBox!({ ...target, change: { kind: "rename", name: "bad name" } }, c),
+				);
+				await account.changeRemoteBox!({ ...target, change: { kind: "pause" } }, c);
+				await until(box.boxState!, (v) => v === "paused", within("paused from settings", c));
+				await account.changeRemoteBox!({ ...target, change: { kind: "start" } }, c);
+				await until(box.boxState!, (v) => v === "running", within("resumed from settings", c));
+				await account.changeRemoteBox!({ ...target, change: { kind: "rename", name: "build-box" } }, c);
+				await until(box.boxName!, (v) => v === "build-box", within("renamed from settings", c));
+				assert.equal((await account.listRemoteBoxes!({}, c))[0]?.name, "build-box");
+				await assert.rejects(account.changeRemoteBox!({ ...target, change: { kind: "pause" } }, c));
 			},
 			ctx,
 			{ principal: me },

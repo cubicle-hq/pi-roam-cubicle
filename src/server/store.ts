@@ -18,6 +18,7 @@ import { BaseImage, BoxSize, CubicleAccountId, CubicleBoxId, CubiclePreviewId } 
 import { boxesPlugin } from "../plugin.ts";
 
 export const ManagedIdentity = obj({
+	writer: opt(obj({ token: str(), expiresAt: str() })),
 	file: str(),
 	keyId: str(),
 	fingerprint: str(),
@@ -49,6 +50,7 @@ export const StoredBox = obj({
 	boxName: str(),
 	org: str(),
 	boxState: str(),
+	environment: str(),
 	size: str(),
 	sshHost: str(),
 	revision: int(),
@@ -84,6 +86,7 @@ export function emptyBox(): StoredBox {
 		boxName: "",
 		org: "",
 		boxState: "unknown",
+		environment: "",
 		size: "default",
 		sshHost: "",
 		revision: 0,
@@ -101,10 +104,10 @@ export function emptyPreview(): StoredPreview {
 
 const Accounts = boxesPlugin.document("accounts", {
 	schema: StoredAccount,
-	version: 2,
+	version: 3,
 	// Keep the endpoint associated with v1 manual credentials. Chord validates the result.
 	migrate(old, from) {
-		if (from !== 1) throw new Error("Unsupported Cubicle account version");
+		if (from !== 1 && from !== 2) throw new Error("Unsupported Cubicle account version");
 		return old as StoredAccount;
 	},
 	keyed: true,
@@ -115,7 +118,11 @@ const Accounts = boxesPlugin.document("accounts", {
 
 const Boxes = boxesPlugin.document("boxes", {
 	schema: StoredBox,
-	version: 1,
+	version: 2,
+	migrate(old, from) {
+		if (from !== 1) throw new Error("Unsupported Cubicle Box version");
+		return { ...(old as Omit<StoredBox, "environment">), environment: "" };
+	},
 	keyed: true,
 	persist: true,
 	initial: emptyBox,
@@ -152,6 +159,7 @@ export const CubicleStore = boxesPlugin.local("store", {
 		setActiveAccount: method(obj({ account: str() }), nul()),
 		setAccount: method(obj({ thing: CubicleAccountId, account: StoredAccount }), nul()),
 		clearAccount: method(obj({ thing: CubicleAccountId }), nul()),
+		syncRemoteBox: method(obj({ id: str(), org: str(), name: str(), state: str() }), arr(CubicleBoxId)),
 		setBox: method(obj({ thing: CubicleBoxId, box: StoredBox }), nul()),
 		clearBox: method(obj({ thing: CubicleBoxId }), nul()),
 		setPreview: method(obj({ thing: CubiclePreviewId, preview: StoredPreview }), nul()),
@@ -206,6 +214,24 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				await accounts.retire(thing, ctx);
 				return null;
 			},
+			syncRemoteBox: async ({ id, org, name, state }, ctx) => {
+				const matches: CubicleBoxId[] = [];
+				for await (const key of boxes.keys(ctx)) {
+					const box = await boxes.get(key, ctx);
+					if (box?.boxId !== id || box.org !== org) continue;
+					await boxes.change(
+						key,
+						(draft) => {
+							draft.boxName = name;
+							draft.boxState = state;
+							draft.revision++;
+						},
+						ctx,
+					);
+					matches.push(key as CubicleBoxId);
+				}
+				return matches;
+			},
 			setBox: async ({ thing, box }, ctx) => {
 				await boxes.change(
 					thing,
@@ -214,6 +240,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						draft.boxName = box.boxName;
 						draft.org = box.org;
 						draft.boxState = box.boxState;
+						draft.environment = box.environment;
 						draft.size = box.size;
 						draft.sshHost = box.sshHost;
 						draft.revision = box.revision;

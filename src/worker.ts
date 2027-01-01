@@ -12,6 +12,7 @@ import {
 	RemoteExecutionEnv,
 	remoteUploadsDir,
 	sshConnection,
+	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import { MachineEnvs } from "@earendil-works/pi-roam/v1/worker/environments";
 import {
@@ -73,11 +74,16 @@ export default defineFacet((host, self) => {
 	});
 
 	contribute(host, boxesPlugin.id("envs"), (part) => {
+		// Machine callbacks can run outside a harness tool context, including during reload.
+		const runtime = part.registry(WorkerRuntime);
 		const connections = part.open(
 			async () =>
 				new BoxConnections({
 					lookup: (machine, workspace, context) =>
-						chord(async (ctx) => (await ctx.get(CubicleTargets, { workspace, machine })).target(ctx), context),
+						runtime.value.host.root(
+							async (ctx) => (await ctx.get(CubicleTargets, { workspace, machine })).target(ctx),
+							context,
+						),
 					sshConnection,
 					piEnvDaemons,
 					RemoteExecutionEnv,
@@ -251,7 +257,7 @@ function openPreviewTool(here: Parameters<NonNullable<Parameters<typeof thingToo
 						undefined,
 						CubiclePreview,
 						{
-							name: name ?? `Preview :${port}`,
+							name: name ?? `Browser :${port}`,
 							input: {
 								box,
 								port,

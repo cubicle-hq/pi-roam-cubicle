@@ -17,6 +17,7 @@ import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { CubiclePreview, CubiclePreviewId } from "../contract.ts";
 import { boxesPlugin } from "../plugin.ts";
 import { CubicleAccess } from "./access.ts";
+import { previewTitle } from "./preview-title.ts";
 import { problemOf } from "./problems.ts";
 import { CubicleStore } from "./store.ts";
 
@@ -123,6 +124,11 @@ export function servePreview(host: FacetHost<PiRoamPrincipal>): void {
 				path: () => self.derive([stored], ([row]) => row.path),
 				url: () => self.derive([stored, session], ([row, sess]) => buildPreviewUrl(sess.baseUrl, row.path)),
 				problem: () => self.derive([session], ([sess]) => sess.problem),
+				pageTitle: async (_args, ctx) => {
+					const row = await store.previews.get(thing, ctx);
+					const current = await registry.sessions.get(thing, ctx);
+					return row && current?.baseUrl ? previewTitle(current.baseUrl, row.path) : "";
+				},
 				navigate: async ({ path }, ctx) => {
 					const row = await store.previews.get(thing, ctx);
 					if (row === undefined) return null;

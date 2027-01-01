@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "cubicle.boxes",
-	"version": "1.0.1",
+	"version": "1.1.1",
 	"title": "Cubicle",
 	"description": "Give your Pi Roam agent a Linux sandbox. Edit files, run commands over SSH, and try your live app beside the chat. Cubicle handles SSH key setup.",
 	"icon": "cloud",

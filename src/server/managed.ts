@@ -5,13 +5,14 @@ import { chmod, mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { CubicleApiError } from "@cubicle-hq/sdk";
-import { apiEndpoint, type CubicleClient } from "./client.ts";
+import type { CubicleClient } from "./client.ts";
 import type { ManagedIdentity } from "./store.ts";
 
 const run = promisify(execFile);
 const clientId = "pi-roam";
 const permissions = ["boxes:read", "boxes:write", "boxes:connect"];
 export type Approval = {
+	application: string;
 	deviceCode: string;
 	userCode: string;
 	verificationUriComplete: string;
@@ -26,8 +27,8 @@ type Grant = {
 	connection: { id: string; applicationId: string; org: { name: string } };
 };
 
-async function post(path: string, body: object, token?: string, signal?: AbortSignal) {
-	return fetch(`${apiEndpoint()}/v1/auth/${path}`, {
+async function post(endpoint: string, path: string, body: object, token?: string, signal?: AbortSignal) {
+	return fetch(`${endpoint}/v1/auth/${path}`, {
 		method: "POST",
 		redirect: "error",
 		signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
@@ -36,10 +37,27 @@ async function post(path: string, body: object, token?: string, signal?: AbortSi
 	});
 }
 
-export async function beginApproval(allowDelete: boolean, signal?: AbortSignal): Promise<Approval> {
+export async function beginApproval(
+	endpoint: string,
+	allowDelete: boolean,
+	allowEnvironments: boolean,
+	signal?: AbortSignal,
+	writer = false,
+): Promise<Approval> {
+	const application = writer ? "pi-roam-secrets" : clientId;
 	const response = await post(
+		endpoint,
 		"device",
-		{ clientId, scope: allowDelete ? [...permissions, "boxes:delete"] : permissions },
+		{
+			clientId: application,
+			scope: writer
+				? ["environments:write"]
+				: [
+						...permissions,
+						...(allowDelete ? ["boxes:delete"] : []),
+						...(allowEnvironments ? ["environments:read", "environments:use"] : []),
+					],
+		},
 		undefined,
 		signal,
 	);
@@ -57,14 +75,20 @@ export async function beginApproval(allowDelete: boolean, signal?: AbortSignal):
 	if (!data.deviceCode || !data.userCode || !Number.isFinite(data.expiresIn) || !Number.isFinite(data.interval))
 		throw new Error("Invalid device response.");
 	const interval = Math.max(1, data.interval) * 1000;
-	return { ...data, interval, nextPoll: Date.now() + interval, expiresAt: Date.now() + data.expiresIn * 1000 };
+	return {
+		...data,
+		application,
+		interval,
+		nextPoll: Date.now() + interval,
+		expiresAt: Date.now() + data.expiresIn * 1000,
+	};
 }
 
-export async function pollApproval(attempt: Approval, signal?: AbortSignal): Promise<Grant | null> {
+export async function pollApproval(endpoint: string, attempt: Approval, signal?: AbortSignal): Promise<Grant | null> {
 	if (Date.now() >= attempt.expiresAt) throw new Error("Approval timed out. Connect again.");
 	if (Date.now() < attempt.nextPoll) return null;
 	attempt.nextPoll = Date.now() + attempt.interval;
-	const response = await post("device/token", { deviceCode: attempt.deviceCode }, undefined, signal);
+	const response = await post(endpoint, "device/token", { deviceCode: attempt.deviceCode }, undefined, signal);
 	if (response.status === 429) {
 		attempt.nextPoll = Date.now() + Math.max(5, Number(response.headers.get("retry-after")) || 5) * 1000;
 		return null;
@@ -78,7 +102,7 @@ export async function pollApproval(attempt: Approval, signal?: AbortSignal): Pro
 	if (
 		grant.tokenType !== "api_key" ||
 		!grant.token ||
-		grant.connection?.applicationId !== clientId ||
+		grant.connection?.applicationId !== attempt.application ||
 		!grant.connection.id ||
 		!grant.connection.org?.name ||
 		!(Date.parse(grant.expiresAt) > Date.now())
@@ -87,8 +111,8 @@ export async function pollApproval(attempt: Approval, signal?: AbortSignal): Pro
 	return grant;
 }
 
-export async function signOut(token: string) {
-	const response = await post("logout", {}, token);
+export async function signOut(endpoint: string, token: string) {
+	const response = await post(endpoint, "logout", {}, token);
 	if (!response.ok && response.status !== 401)
 		throw new Error("Cubicle could not revoke this installation’s token. Retry disconnect.");
 }
