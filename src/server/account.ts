@@ -14,6 +14,9 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 			const requireOwner = () => {
 				if (!owner.value) throw new Error("Only the Pi owner can manage proxy projects.");
 			};
+			const requireOwnerOrServer = () => {
+				if (caller.kind !== "server" && !owner.value) throw new Error("Only the Pi owner can manage proxy projects.");
+			};
 			const store = self.get(CubicleStore, {});
 			const access = self.get(CubicleAccess, {});
 			const value = store.accounts.at(thing);
@@ -22,11 +25,11 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 				secretOwner: () => owner,
 				secretExpiry: () => self.derive([value], ([stored]) => stored.managed?.writer?.expiresAt ?? ""),
 				sources: (_args, ctx) => {
-					requireOwner();
+					requireOwnerOrServer();
 					return access.sources({}, ctx);
 				},
 				publish: (args, ctx) => {
-					requireOwner();
+					requireOwnerOrServer();
 					return access.publish({ account: thing, args }, ctx);
 				},
 				authorizeSecrets: (_args, ctx) => {
