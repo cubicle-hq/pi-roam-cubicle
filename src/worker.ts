@@ -118,11 +118,12 @@ function createBoxTool(here: Parameters<NonNullable<Parameters<typeof thingTools
 			boxName: opt(str({ max: 128 })),
 			size: opt(BoxSize),
 			baseImage: opt(BaseImage),
+			snapshotId: opt(str({ max: 128 })),
 			pauseOnIdleSeconds: opt(int({ min: 60 })),
 			environment: opt(str({ max: 128 })),
 		}),
 		structuredOutputSchema: obj({ box: CubicleBoxId }),
-		execute: async ({ name, boxName, size, baseImage, pauseOnIdleSeconds, environment }, _api, context) => {
+		execute: async ({ name, boxName, size, baseImage, snapshotId, pauseOnIdleSeconds, environment }, _api, context) => {
 			const box = await chord(
 				(ctx) =>
 					makeAsAgents(
@@ -136,6 +137,7 @@ function createBoxTool(here: Parameters<NonNullable<Parameters<typeof thingTools
 								...(boxName === undefined ? {} : { boxName }),
 								...(size === undefined ? {} : { size }),
 								...(baseImage === undefined ? {} : { baseImage }),
+								...(snapshotId === undefined ? {} : { snapshotId }),
 								...(pauseOnIdleSeconds === undefined ? {} : { pauseOnIdleSeconds }),
 								...(environment === undefined ? {} : { environment }),
 							},
